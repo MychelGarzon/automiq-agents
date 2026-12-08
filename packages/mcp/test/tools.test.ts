@@ -40,6 +40,7 @@ describe('tool list', () => {
             expect(byName[name]!.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
             expect(byName[name]!.description).toContain('REAL WHATSAPP MESSAGE');
             expect(byName[name]!.description).toMatch(/stop/i);
+            expect(byName[name]!.description).toContain('A send is never retried. After any error, check list_deliveries before trying again.');
         }
     });
 });
@@ -106,6 +107,50 @@ describe('calls', () => {
         const result = await client.callTool({ name: 'send_text', arguments: { number_id: NUMBER, to: '358401234567', body: 'hi' } });
         expect(textOf(result)).toMatch(/key_daily_cap/);
         expect(textOf(result)).toMatch(/600 seconds/);
+    });
+
+    const send = { name: 'send_template', arguments: { number_id: NUMBER, to: '358401234567', template: 't', language: 'en' } };
+
+    it('passes on the warning when a send gets no answer', async () => {
+        const { client, fetchMock } = await connect(() => {
+            throw Object.assign(new Error(`slow ${KEY}`), { name: 'TimeoutError' });
+        });
+        const text = textOf(await client.callTool(send));
+        expect(text).toBe(
+            'Error timeout: The gateway did not answer in time. The message may still have been sent. Do not send it again. Check list_deliveries first.',
+        );
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('says what a send-only key can do on scope_send_only', async () => {
+        const { client } = await connect(() =>
+            json({ error: { message: `This API key can read and send messages only. ${KEY}`, code: 403, error_code: 'scope_send_only' } }, 403),
+        );
+        const result = await client.callTool({ name: 'webhook_test', arguments: {} });
+        expect(result.isError).toBe(true);
+        const text = textOf(result);
+        expect(text).toContain('scope_send_only (HTTP 403)');
+        expect(text).toContain('Stop and tell the user that this key can only read and send templates.');
+        expect(text).not.toContain(KEY);
+    });
+
+    it.each([
+        ['without', {}],
+        ['with', { 'Retry-After': '30' }],
+    ])('does not invite a retry on key_daily_cap_unavailable %s a retry header', async (_label, headers) => {
+        const { client, fetchMock } = await connect(
+            () =>
+                new Response(JSON.stringify({ error: { message: `Count not checked. ${KEY}`, code: 503, error_code: 'key_daily_cap_unavailable' } }), {
+                    status: 503,
+                    headers: { 'Content-Type': 'application/json', ...headers },
+                }),
+        );
+        const text = textOf(await client.callTool(send));
+        expect(text).toContain('key_daily_cap_unavailable (HTTP 503)');
+        expect(text).toContain('Stop and tell the user to try again later. Do not retry in a loop.');
+        expect(text).not.toMatch(/Retry after/);
+        expect(text).not.toContain(KEY);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('works with a client resolved per call', async () => {

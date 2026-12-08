@@ -20,6 +20,13 @@ const phone = z
 const STOP_NOTE =
     'Stop and tell the user. Do not retry, do not look for another way to send, and do not try other keys or numbers.';
 
+const SEND_ONLY_NOTE =
+    'Stop and tell the user that this key can only read and send templates. Do not retry, do not look for another way, and do not try other keys or numbers.';
+
+const CAP_UNAVAILABLE_NOTE = 'Stop and tell the user to try again later. Do not retry in a loop.';
+
+const RETRY_RULE = 'A send is never retried. After any error, check list_deliveries before trying again.';
+
 function ok(value: unknown): ToolResult {
     return { content: [{ type: 'text', text: JSON.stringify(value) }] };
 }
@@ -28,8 +35,16 @@ function ok(value: unknown): ToolResult {
 export function failure(error: unknown): ToolResult {
     if (error instanceof AutomiQError) {
         const stop = error.status === 401 || error.status === 403 || error.status === 429;
-        const wait = error.retryAfterSeconds ? ` Retry after ${error.retryAfterSeconds} seconds at the earliest.` : '';
-        const text = `Error ${error.code}${error.status ? ` (HTTP ${error.status})` : ''}: ${error.message}.${wait}${stop ? ` ${STOP_NOTE}` : ''}`;
+        let note = stop ? STOP_NOTE : '';
+        if (error.code === 'scope_send_only') note = SEND_ONLY_NOTE;
+        if (error.code === 'key_daily_cap_unavailable') note = CAP_UNAVAILABLE_NOTE;
+        // No wait time for an unavailable cap: a number of seconds invites a retry loop.
+        const wait =
+            error.retryAfterSeconds && error.code !== 'key_daily_cap_unavailable'
+                ? ` Retry after ${error.retryAfterSeconds} seconds at the earliest.`
+                : '';
+        const message = error.message.replace(/\.+$/, '');
+        const text = `Error ${error.code}${error.status ? ` (HTTP ${error.status})` : ''}: ${message}.${wait}${note ? ` ${note}` : ''}`;
         return { content: [{ type: 'text', text }], isError: true };
     }
     return { content: [{ type: 'text', text: redactKey('Unexpected error while calling the AutomiQ gateway.') }], isError: true };
@@ -161,7 +176,8 @@ export function registerTools(server: McpServer, source: ClientSource): void {
         {
             title: 'Send a WhatsApp template message',
             description:
-                'SENDS A REAL WHATSAPP MESSAGE to a real person, and counts against the account\'s plan. Only call it when the user has asked for this exact message to this exact recipient. Never pick a recipient yourself. Use an APPROVED template from list_templates and the template\'s language code. A 403 or 429 means this key is not allowed to send or has hit its limit: stop and tell the user.',
+                'SENDS A REAL WHATSAPP MESSAGE to a real person, and counts against the account\'s plan. Only call it when the user has asked for this exact message to this exact recipient. Never pick a recipient yourself. Use an APPROVED template from list_templates and the template\'s language code. A 403 or 429 means this key is not allowed to send or has hit its limit: stop and tell the user. ' +
+                RETRY_RULE,
             inputSchema: {
                 number_id: numberId,
                 to: phone,
@@ -191,7 +207,8 @@ export function registerTools(server: McpServer, source: ClientSource): void {
         {
             title: 'Send a free text WhatsApp message',
             description:
-                'SENDS A REAL WHATSAPP MESSAGE to a real person. WhatsApp only allows free text within 24 hours after the customer last wrote to the number, and this key must have free text enabled, otherwise it is refused. Only call it when the user has asked for this exact message to this exact recipient. Prefer send_template. A 403 or 429 means stop and tell the user.',
+                'SENDS A REAL WHATSAPP MESSAGE to a real person. WhatsApp only allows free text within 24 hours after the customer last wrote to the number, and this key must have free text enabled, otherwise it is refused. Only call it when the user has asked for this exact message to this exact recipient. Prefer send_template. A 403 or 429 means stop and tell the user. ' +
+                RETRY_RULE,
             inputSchema: {
                 number_id: numberId,
                 to: phone,

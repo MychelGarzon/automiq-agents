@@ -2,7 +2,7 @@
 export class AutomiQError extends Error {
     /** HTTP status, or 0 when the call was never sent or never answered. */
     readonly status: number;
-    /** A short machine code such as `scope_read_only`, `key_daily_cap` or `invalid_input`. */
+    /** A short machine code such as `scope_read_only`, `scope_send_only`, `key_daily_cap`, `key_daily_cap_unavailable` or `invalid_input`. */
     readonly code: string;
     /** Seconds to wait before retrying, when the gateway sent Retry-After. */
     readonly retryAfterSeconds?: number;

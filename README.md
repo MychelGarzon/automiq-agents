@@ -47,7 +47,7 @@ codex mcp add automiq --url https://www.automiq.fi/mcp --bearer-token-env-var AU
 
 **Any MCP client, local server:** run `npx -y @automiq/mcp` with `AUTOMIQ_API_KEY` in its environment.
 
-The hosted endpoint is added in a later release. Until it is live, use the local server.
+The hosted endpoint is `https://www.automiq.fi/mcp`. Keep the `www`: `automiq.fi` redirects, and the redirect drops the `Authorization` header. The hosted endpoint is added in a later release. Until it is live, use the local server.
 
 Then ask your agent, for example: "Why did last night's webhook deliveries fail?"
 
@@ -93,6 +93,8 @@ The gateway keeps no message bodies, so there is no tool that reads customer mes
 | `invalid_key` (401) | The key is wrong or revoked. Create a new one in the portal. |
 | `scope_read_only` (403) | The key cannot send. Create a `send` key if you want that. |
 | `scope_template_only` (403) | The key may only send templates. Use `send_template`. |
+| `scope_send_only` (403) | The key can only read and send messages. |
+| `key_daily_cap_unavailable` (503) | The daily cap could not be checked, so nothing was sent. Try again later. |
 | `key_daily_cap` (429) | The key reached its daily send cap. Try again after the time given. |
 | `rate_limited` (429) | Too many calls. Wait for the time given. |
 | `client_suspended` (403) | The AutomiQ account is suspended. Contact AutomiQ. |
