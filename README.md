@@ -1,0 +1,115 @@
+# AutomiQ agents
+
+Tools that let AI agents work with the [AutomiQ WhatsApp gateway](https://www.automiq.fi/whatsapp), the official WhatsApp Cloud API with one key per client.
+
+| Package | What it is |
+|---|---|
+| [`@automiq/client`](packages/client) | Typed client for the gateway. The other two use it. |
+| [`@automiq/mcp`](packages/mcp) | MCP server. Run it locally with `npx`, or use the hosted endpoint. |
+| [`@automiq/cli`](packages/cli) | Command line, for scripts and agents that have a shell. |
+
+An agent skill for Claude Code and Codex is in [`skills/automiq-whatsapp`](skills/automiq-whatsapp/SKILL.md) and [`AGENTS.md`](AGENTS.md).
+
+## Get a key
+
+Sign in to the AutomiQ portal, open **Keys** and create a key. Pick the narrowest scope that does the job:
+
+| Scope | Can do |
+|---|---|
+| `read` | Look at the account, numbers, templates and webhook deliveries. Cannot send. |
+| `send` | Everything in `read`, plus send approved templates, up to a daily cap. Free text only if you turn it on for that key. |
+
+Set the key in your environment. Never paste it into a chat or a command line.
+
+```bash
+export AUTOMIQ_API_KEY=amq_live_...
+```
+
+## Connect an agent
+
+**Claude Code, local server**
+
+```bash
+claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp
+```
+
+**Claude Code, hosted server**
+
+```bash
+claude mcp add --transport http automiq https://www.automiq.fi/mcp --header "Authorization: Bearer $AUTOMIQ_API_KEY"
+```
+
+**Codex, hosted server**
+
+```bash
+codex mcp add automiq --url https://www.automiq.fi/mcp --bearer-token-env-var AUTOMIQ_API_KEY
+```
+
+**Any MCP client, local server:** run `npx -y @automiq/mcp` with `AUTOMIQ_API_KEY` in its environment.
+
+The hosted endpoint is added in a later release. Until it is live, use the local server.
+
+Then ask your agent, for example: "Why did last night's webhook deliveries fail?"
+
+## Tools
+
+Read only:
+
+| Tool | Use it to |
+|---|---|
+| `get_account` | See the account, usage and latest webhook delivery. Start here. |
+| `list_numbers` | List the WhatsApp numbers and their `phone_number_id`. |
+| `get_number` | Check a number's quality rating and messaging limit tier. |
+| `list_templates` | List message templates and their approval status. |
+| `list_deliveries` | Find failed or skipped webhook deliveries. |
+| `get_delivery` | Read one delivery. |
+| `webhook_status` | Check whether a webhook is set up. |
+
+Acting tools (the key must be allowed to send):
+
+| Tool | Use it to |
+|---|---|
+| `webhook_test` | Send a test ping to your own webhook. No WhatsApp message is sent. |
+| `send_template` | Send an approved template to a recipient. |
+| `send_text` | Send free text. Only inside WhatsApp's 24 hour window, and only if the key allows it. |
+
+The gateway keeps no message bodies, so there is no tool that reads customer messages. An agent cannot be steered by what a customer wrote.
+
+## Safety model
+
+- New agent keys are `read`. Sending is a separate, deliberate choice.
+- A `send` key sends templates only by default, with a daily cap.
+- Recipients must be in international format, digits only, no plus (`358401234567`). Anything else is refused before a call is made.
+- A refused call (403) or a limit (429) tells the agent to stop and tell you. It does not retry or look for another way.
+- Errors never contain the raw response or the key. Keys that appear in text are redacted.
+- Redirects are refused, so a key cannot be sent to another host.
+- Every call is logged by AutomiQ with the key and the tool, never the message text.
+
+## Troubleshooting
+
+| Message | Meaning and fix |
+|---|---|
+| `AUTOMIQ_API_KEY is not set` | Export the key in the environment that starts the server or CLI. |
+| `invalid_key` (401) | The key is wrong or revoked. Create a new one in the portal. |
+| `scope_read_only` (403) | The key cannot send. Create a `send` key if you want that. |
+| `scope_template_only` (403) | The key may only send templates. Use `send_template`. |
+| `key_daily_cap` (429) | The key reached its daily send cap. Try again after the time given. |
+| `rate_limited` (429) | Too many calls. Wait for the time given. |
+| `client_suspended` (403) | The AutomiQ account is suspended. Contact AutomiQ. |
+| `upstream_unavailable` (502) | Meta could not be reached. Reads retry once; sends never retry. |
+| `invalid_input` | The recipient or number id has the wrong format. |
+
+## Development
+
+```bash
+npm ci
+npm run build
+npm run lint
+npm test
+```
+
+Releases are published from GitHub Actions with npm provenance when a `v*` tag is pushed. Each package needs this repository and `release.yml` set as its trusted publisher on npmjs.com.
+
+## License
+
+MIT

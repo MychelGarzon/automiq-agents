@@ -1,0 +1,179 @@
+import { describe, expect, it, vi } from 'vitest';
+import { AutomiQClient, AutomiQError, redactKey } from '../src/index.js';
+
+const KEY = 'amq_live_TestKey1234567890abcdefghijklmnopqrstuv';
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+}
+
+function make(handler: (url: URL, init: RequestInit) => Response | Promise<Response>) {
+    const fetchMock = vi.fn(async (input: URL | string, init?: RequestInit) => handler(new URL(String(input)), init ?? {}));
+    const client = new AutomiQClient({ apiKey: KEY, baseUrl: 'https://gw.test/api/gateway', fetch: fetchMock as unknown as typeof fetch });
+    return { client, fetchMock };
+}
+
+describe('requests', () => {
+    it('sends the key as a bearer token and never in the URL', async () => {
+        const { client, fetchMock } = make(() => json({ data: [] }));
+        await client.listNumbers();
+        const [url, init] = fetchMock.mock.calls[0]!;
+        expect(String(url)).toBe('https://gw.test/api/gateway/numbers');
+        expect((init!.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
+        expect(String(url)).not.toContain(KEY);
+    });
+
+    it('maps every read method to its gateway route', async () => {
+        const seen: string[] = [];
+        const { client } = make((url) => {
+            seen.push(url.pathname + url.search);
+            return json({ data: [], ok: true });
+        });
+        await client.getAccount();
+        await client.getNumber('200000000000001');
+        await client.listTemplates('200000000000001');
+        await client.listDeliveries({ status: 'failed', limit: 10, numberId: '200000000000001', before: 'abc' });
+        await client.getDelivery(42);
+        await client.webhookStatus();
+        expect(seen).toEqual([
+            '/api/gateway/account',
+            '/api/gateway/numbers/200000000000001',
+            '/api/gateway/templates?number_id=200000000000001',
+            '/api/gateway/deliveries?limit=10&before=abc&status=failed&number_id=200000000000001',
+            '/api/gateway/deliveries/42',
+            '/api/gateway/webhook/status',
+        ]);
+    });
+
+    it('posts the webhook test with no body', async () => {
+        const { client, fetchMock } = make(() => json({ ok: true, status_code: 200, duration_ms: 5, delivery_id: 1 }));
+        await client.webhookTest();
+        const [url, init] = fetchMock.mock.calls[0]!;
+        expect(String(url)).toBe('https://gw.test/api/gateway/webhook/test');
+        expect(init!.method).toBe('POST');
+        expect(init!.body).toBeUndefined();
+    });
+
+    it('sends a template as a Meta template message through the proxy', async () => {
+        const { client, fetchMock } = make(() => json({ messaging_product: 'whatsapp', messages: [{ id: 'wamid.1' }] }));
+        await client.sendTemplate({ numberId: '200000000000001', to: '358401234567', template: 'order_update', language: 'fi' });
+        const [url, init] = fetchMock.mock.calls[0]!;
+        expect(String(url)).toBe('https://gw.test/api/gateway/whatsapp/v26.0/200000000000001/messages');
+        expect(JSON.parse(String(init!.body))).toEqual({
+            messaging_product: 'whatsapp',
+            to: '358401234567',
+            type: 'template',
+            template: { name: 'order_update', language: { code: 'fi' } },
+        });
+    });
+
+    it('sends text as a Meta text message', async () => {
+        const { client, fetchMock } = make(() => json({ messages: [{ id: 'wamid.2' }] }));
+        await client.sendText({ numberId: '200000000000001', to: '358401234567', body: 'Hello' });
+        expect(JSON.parse(String(fetchMock.mock.calls[0]![1]!.body))).toMatchObject({ type: 'text', text: { body: 'Hello' } });
+    });
+});
+
+describe('validation before any call', () => {
+    const numberId = '200000000000001';
+    it.each([
+        ['a plus sign', '+358401234567'],
+        ['spaces', '358 40 123'],
+        ['too short', '12345'],
+        ['a leading zero', '0401234567'],
+    ])('refuses a recipient with %s', async (_label, to) => {
+        const { client, fetchMock } = make(() => json({}));
+        await expect(Promise.resolve().then(() => client.sendTemplate({ numberId, to, template: 't', language: 'en' }))).rejects.toMatchObject({
+            code: 'invalid_input',
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses a bad number id, an empty body and a too long body', () => {
+        const { client, fetchMock } = make(() => json({}));
+        expect(() => client.getNumber('../account')).toThrow(AutomiQError);
+        expect(() => client.sendText({ numberId, to: '358401234567', body: '  ' })).toThrow(AutomiQError);
+        expect(() => client.sendText({ numberId, to: '358401234567', body: 'x'.repeat(4097) })).toThrow(AutomiQError);
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('needs a key', () => {
+        expect(() => new AutomiQClient({ apiKey: '  ' })).toThrow(/AUTOMIQ_API_KEY/);
+    });
+});
+
+describe('errors', () => {
+    const gatewayError = (message: string, code: number) => ({ error: { message, type: 'AutomiQGatewayError', code } });
+
+    it('maps the gateway error shape to a typed error', async () => {
+        const { client } = make(() => json(gatewayError('Invalid or revoked API key.', 401), 401));
+        await expect(client.getAccount()).rejects.toMatchObject({ name: 'AutomiQError', status: 401, code: 'invalid_key' });
+    });
+
+    it('names scope and cap errors', async () => {
+        const readOnly = make(() => json(gatewayError('This key is read-only.', 403), 403));
+        await expect(readOnly.client.webhookTest()).rejects.toMatchObject({ code: 'scope_read_only' });
+        const cap = make(() => json(gatewayError('Daily send limit for this key reached.', 429), 429, { 'Retry-After': '3600' }));
+        await expect(cap.client.sendTemplate({ numberId: '200000000000001', to: '358401234567', template: 't', language: 'en' })).rejects.toMatchObject({
+            code: 'key_daily_cap',
+            retryAfterSeconds: 3600,
+        });
+    });
+
+    it('never returns a raw body or a key in the message', async () => {
+        const { client } = make(() => new Response(`<html>boom ${KEY}</html>`, { status: 500, statusText: 'Server Error' }));
+        const error = (await client.getAccount().catch((e) => e)) as AutomiQError;
+        expect(error.message).toBe('Server Error');
+        expect(JSON.stringify(error)).not.toContain(KEY);
+
+        const echoed = make(() => json(gatewayError(`bad key ${KEY}`, 401), 401));
+        const second = (await echoed.client.getAccount().catch((e) => e)) as AutomiQError;
+        expect(second.message).not.toContain(KEY);
+        expect(second.message).toContain('amq_live_[redacted]');
+    });
+
+    it('retries a GET once on a 502 and never retries a send', async () => {
+        let calls = 0;
+        const get = make(() => (++calls === 1 ? json(gatewayError('Could not reach the Meta Graph API.', 502), 502) : json({ data: [] })));
+        await expect(get.client.listNumbers()).resolves.toEqual([]);
+        expect(calls).toBe(2);
+
+        let sends = 0;
+        const post = make(() => {
+            sends += 1;
+            return json(gatewayError('Could not reach the Meta Graph API.', 502), 502);
+        });
+        await expect(post.client.sendText({ numberId: '200000000000001', to: '358401234567', body: 'hi' })).rejects.toMatchObject({ status: 502 });
+        expect(sends).toBe(1);
+    });
+
+    it('does not retry a 403', async () => {
+        let calls = 0;
+        const { client } = make(() => {
+            calls += 1;
+            return json(gatewayError('Client is suspended.', 403), 403);
+        });
+        await expect(client.getAccount()).rejects.toMatchObject({ code: 'client_suspended' });
+        expect(calls).toBe(1);
+    });
+
+    it('reports a network failure without details', async () => {
+        const fetchMock = vi.fn(async () => {
+            throw new TypeError('fetch failed');
+        });
+        const client = new AutomiQClient({ apiKey: KEY, fetch: fetchMock as unknown as typeof fetch });
+        await expect(client.getAccount()).rejects.toMatchObject({ code: 'network_error', status: 0 });
+    });
+
+    it('refuses redirects, so the key cannot be sent to another host', async () => {
+        const { client, fetchMock } = make(() => json({}));
+        await client.getAccount();
+        expect(fetchMock.mock.calls[0]![1]!.redirect).toBe('error');
+    });
+});
+
+describe('redactKey', () => {
+    it('hides every key in a text', () => {
+        expect(redactKey(`a ${KEY} b ${KEY}`)).toBe('a amq_live_[redacted] b amq_live_[redacted]');
+    });
+});

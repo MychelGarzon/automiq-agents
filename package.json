@@ -1,0 +1,27 @@
+{
+  "name": "automiq-agents",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Tools that let AI agents use the AutomiQ WhatsApp gateway: client, MCP server and CLI.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/client",
+    "packages/mcp",
+    "packages/cli"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build -w @automiq/client && npm run build -w @automiq/mcp && npm run build -w @automiq/cli",
+    "test": "vitest run",
+    "lint": "tsc -p packages/client --noEmit && tsc -p packages/mcp --noEmit && tsc -p packages/cli --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsup": "^8.5.0",
+    "typescript": "~5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

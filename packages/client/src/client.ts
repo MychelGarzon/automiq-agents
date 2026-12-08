@@ -1,0 +1,233 @@
+import { AutomiQError } from './errors.js';
+import type {
+    Account,
+    DeliveryPage,
+    Delivery,
+    ListDeliveriesOptions,
+    NumberDetails,
+    NumberSummary,
+    SendResult,
+    SendTemplateInput,
+    SendTextInput,
+    Template,
+    WebhookStatus,
+    WebhookTestResult,
+} from './types.js';
+
+export const DEFAULT_BASE_URL = 'https://www.automiq.fi/api/gateway';
+const GRAPH_VERSION = 'v26.0';
+const DEFAULT_TIMEOUT_MS = 10_000;
+const KEY_PATTERN = /amq_live_[A-Za-z0-9_-]+/g;
+
+const PHONE_PATTERN = /^[1-9]\d{6,14}$/;
+const ID_PATTERN = /^[1-9]\d{4,30}$/;
+
+export interface ClientOptions {
+    apiKey: string;
+    /** Defaults to AUTOMIQ_BASE_URL, then https://www.automiq.fi/api/gateway. */
+    baseUrl?: string;
+    /** A fetch implementation, for tests. Defaults to the global one. */
+    fetch?: typeof fetch;
+    /** Per call, in milliseconds. Default 10 000. */
+    timeoutMs?: number;
+}
+
+interface RequestOptions {
+    query?: Record<string, string | number | undefined>;
+    body?: unknown;
+}
+
+/** Removes anything that looks like an AutomiQ key from text that may reach a log or an agent. */
+export function redactKey(text: string): string {
+    return text.replace(KEY_PATTERN, 'amq_live_[redacted]');
+}
+
+export class AutomiQClient {
+    readonly #apiKey: string;
+    readonly #baseUrl: string;
+    readonly #fetch: typeof fetch;
+    readonly #timeoutMs: number;
+
+    constructor(options: ClientOptions) {
+        const apiKey = options.apiKey?.trim();
+        if (!apiKey) throw new AutomiQError(0, 'missing_api_key', 'No API key. Set AUTOMIQ_API_KEY.');
+        this.#apiKey = apiKey;
+        this.#baseUrl = (options.baseUrl ?? process.env.AUTOMIQ_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+        this.#fetch = options.fetch ?? fetch;
+        this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    }
+
+    /** The account summary and 30 day usage counts. */
+    getAccount(): Promise<Account> {
+        return this.#get('/account');
+    }
+
+    async listNumbers(): Promise<NumberSummary[]> {
+        const answer = await this.#get<{ data: NumberSummary[] }>('/numbers');
+        return answer.data;
+    }
+
+    getNumber(numberId: string): Promise<NumberDetails> {
+        assertId(numberId);
+        return this.#get(`/numbers/${numberId}`);
+    }
+
+    async listTemplates(numberId: string): Promise<{ data: Template[]; truncated: boolean }> {
+        assertId(numberId);
+        return this.#get('/templates', { query: { number_id: numberId } });
+    }
+
+    listDeliveries(options: ListDeliveriesOptions = {}): Promise<DeliveryPage> {
+        if (options.numberId !== undefined) assertId(options.numberId);
+        return this.#get('/deliveries', {
+            query: { limit: options.limit, before: options.before, status: options.status, number_id: options.numberId },
+        });
+    }
+
+    getDelivery(id: number | string): Promise<Delivery> {
+        const value = String(id);
+        if (!/^[1-9]\d{0,18}$/.test(value)) throw invalid('Delivery id must be a positive whole number.');
+        return this.#get(`/deliveries/${value}`);
+    }
+
+    webhookStatus(): Promise<WebhookStatus> {
+        return this.#get('/webhook/status');
+    }
+
+    /** Sends the signed test ping to the client's own webhook. Sends no WhatsApp message. */
+    webhookTest(): Promise<WebhookTestResult> {
+        return this.#send('POST', '/webhook/test');
+    }
+
+    /** Sends an approved template. This sends a real WhatsApp message. */
+    sendTemplate(input: SendTemplateInput): Promise<SendResult> {
+        assertId(input.numberId);
+        assertPhone(input.to);
+        if (!input.template?.trim()) throw invalid('Template name is required.');
+        if (!input.language?.trim()) throw invalid('Template language is required.');
+        return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${input.numberId}/messages`, {
+            body: {
+                messaging_product: 'whatsapp',
+                to: input.to,
+                type: 'template',
+                template: {
+                    name: input.template,
+                    language: { code: input.language },
+                    ...(input.components?.length ? { components: input.components } : {}),
+                },
+            },
+        });
+    }
+
+    /** Sends a free text message. This sends a real WhatsApp message, and only works inside the 24 hour window. */
+    sendText(input: SendTextInput): Promise<SendResult> {
+        assertId(input.numberId);
+        assertPhone(input.to);
+        if (!input.body?.trim()) throw invalid('Message body is required.');
+        if (input.body.length > 4096) throw invalid('Message body is longer than 4096 characters.');
+        return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${input.numberId}/messages`, {
+            body: { messaging_product: 'whatsapp', to: input.to, type: 'text', text: { body: input.body } },
+        });
+    }
+
+    /** GETs are safe to repeat, so one retry on a 502 or a dropped connection is allowed. */
+    async #get<T>(path: string, options: RequestOptions = {}): Promise<T> {
+        try {
+            return await this.#send<T>('GET', path, options);
+        } catch (error) {
+            if (error instanceof AutomiQError && (error.status === 502 || error.code === 'network_error')) {
+                return this.#send<T>('GET', path, options);
+            }
+            throw error;
+        }
+    }
+
+    async #send<T>(method: 'GET' | 'POST', path: string, options: RequestOptions = {}): Promise<T> {
+        const url = new URL(this.#baseUrl + path);
+        for (const [name, value] of Object.entries(options.query ?? {})) {
+            if (value !== undefined && value !== '') url.searchParams.set(name, String(value));
+        }
+
+        const headers: Record<string, string> = {
+            Authorization: `Bearer ${this.#apiKey}`,
+            Accept: 'application/json',
+            'User-Agent': '@automiq/client',
+        };
+        if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+
+        let response: Response;
+        try {
+            response = await this.#fetch(url, {
+                method,
+                headers,
+                body: options.body === undefined ? undefined : JSON.stringify(options.body),
+                signal: AbortSignal.timeout(this.#timeoutMs),
+                redirect: 'error',
+            });
+        } catch (error) {
+            const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+            throw new AutomiQError(
+                0,
+                timedOut ? 'timeout' : 'network_error',
+                timedOut ? 'The gateway did not answer in time.' : 'Could not reach the gateway.',
+            );
+        }
+
+        const text = await response.text();
+        if (response.ok) {
+            try {
+                return JSON.parse(text) as T;
+            } catch {
+                throw new AutomiQError(response.status, 'bad_response', 'The gateway answered with something that is not JSON.');
+            }
+        }
+        throw toError(response, text);
+    }
+}
+
+function invalid(message: string): AutomiQError {
+    return new AutomiQError(0, 'invalid_input', message);
+}
+
+function assertId(value: string): void {
+    if (!ID_PATTERN.test(value ?? '')) throw invalid('A phone number id is digits only, as listed by listNumbers.');
+}
+
+function assertPhone(value: string): void {
+    if (!PHONE_PATTERN.test(value ?? '')) {
+        throw invalid('Recipient must be in international format with digits only and no plus, for example 358401234567.');
+    }
+}
+
+/** Turns a gateway or Meta error body into a short, readable error. Never returns the raw body. */
+function toError(response: Response, text: string): AutomiQError {
+    let message = '';
+    let upstreamCode = '';
+    try {
+        const parsed = JSON.parse(text) as { error?: { message?: unknown; code?: unknown; type?: unknown } };
+        if (typeof parsed.error?.message === 'string') message = parsed.error.message;
+        if (parsed.error?.code !== undefined) upstreamCode = String(parsed.error.code);
+    } catch {
+        // not JSON: fall back to the status text below
+    }
+    message = redactKey(message || response.statusText || 'The gateway refused the call.').slice(0, 500);
+
+    const retryAfter = Number(response.headers.get('retry-after'));
+    const retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined;
+    return new AutomiQError(response.status, codeFor(response.status, message, upstreamCode), message, retryAfterSeconds);
+}
+
+function codeFor(status: number, message: string, upstreamCode: string): string {
+    const lower = message.toLowerCase();
+    if (status === 401) return 'invalid_key';
+    if (status === 429) return lower.includes('daily') ? 'key_daily_cap' : 'rate_limited';
+    if (status === 403) {
+        if (lower.includes('read-only') || lower.includes('read only')) return 'scope_read_only';
+        if (lower.includes('template')) return 'scope_template_only';
+        if (lower.includes('suspended')) return 'client_suspended';
+        return 'forbidden';
+    }
+    if (status === 404) return 'not_found';
+    if (status === 502) return 'upstream_unavailable';
+    return upstreamCode ? `http_${status}_${upstreamCode}` : `http_${status}`;
+}

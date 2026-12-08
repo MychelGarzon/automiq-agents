@@ -1,0 +1,217 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { AutomiQError, redactKey, type AutomiQClient } from '@automiq/client';
+import { z } from 'zod';
+
+/** A client, or a function that returns the client for the current call (the hosted server picks one per request). */
+export type ClientSource = AutomiQClient | (() => AutomiQClient);
+
+type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
+
+const numberId = z
+    .string()
+    .regex(/^[1-9]\d{4,30}$/, 'Digits only. Use a phone_number_id from list_numbers.')
+    .describe('The phone_number_id of one of the account\'s numbers, from list_numbers.');
+
+const phone = z
+    .string()
+    .regex(/^[1-9]\d{6,14}$/, 'International format, digits only, no plus. Example: 358401234567.')
+    .describe('Recipient phone number in international format, digits only, no plus. Example: 358401234567.');
+
+const STOP_NOTE =
+    'Stop and tell the user. Do not retry, do not look for another way to send, and do not try other keys or numbers.';
+
+function ok(value: unknown): ToolResult {
+    return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+}
+
+/** An error an agent can act on: short, no raw body, and a clear instruction when it must stop. */
+export function failure(error: unknown): ToolResult {
+    if (error instanceof AutomiQError) {
+        const stop = error.status === 401 || error.status === 403 || error.status === 429;
+        const wait = error.retryAfterSeconds ? ` Retry after ${error.retryAfterSeconds} seconds at the earliest.` : '';
+        const text = `Error ${error.code}${error.status ? ` (HTTP ${error.status})` : ''}: ${error.message}.${wait}${stop ? ` ${STOP_NOTE}` : ''}`;
+        return { content: [{ type: 'text', text }], isError: true };
+    }
+    return { content: [{ type: 'text', text: redactKey('Unexpected error while calling the AutomiQ gateway.') }], isError: true };
+}
+
+const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+const SEND = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as const;
+const PING = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as const;
+
+/**
+ * Registers every AutomiQ tool on an MCP server. The same definitions serve the local stdio
+ * server and the hosted endpoint.
+ */
+export function registerTools(server: McpServer, source: ClientSource): void {
+    const client = () => (typeof source === 'function' ? source() : source);
+
+    /** Runs one call and turns its result or error into a tool result. */
+    const run = async (call: (c: AutomiQClient) => Promise<unknown>): Promise<ToolResult> => {
+        try {
+            return ok(await call(client()));
+        } catch (error) {
+            return failure(error);
+        }
+    };
+
+    server.registerTool(
+        'get_account',
+        {
+            title: 'Get account summary',
+            description:
+                'Start here. Returns the AutomiQ account name and status, how many WhatsApp numbers are connected, the last 30 days of usage (requests, messages sent, errors in the last 24 hours), the latest webhook delivery and whether a webhook is set up. Read-only.',
+            inputSchema: {},
+            annotations: READ,
+        },
+        () => run((c) => c.getAccount()),
+    );
+
+    server.registerTool(
+        'list_numbers',
+        {
+            title: 'List WhatsApp numbers',
+            description:
+                'Lists the account\'s active WhatsApp numbers with their phone_number_id, waba_id and display number. Use the phone_number_id in every other tool that needs a number. Read-only.',
+            inputSchema: {},
+            annotations: READ,
+        },
+        () => run((c) => c.listNumbers()),
+    );
+
+    server.registerTool(
+        'get_number',
+        {
+            title: 'Get number health',
+            description:
+                'Returns one number\'s status, quality rating (GREEN, YELLOW or RED), messaging limit tier and when it was last checked. Use it to answer whether a number is healthy or close to its limit. Read-only, from cached data.',
+            inputSchema: { number_id: numberId },
+            annotations: READ,
+        },
+        ({ number_id }) => run((c) => c.getNumber(number_id)),
+    );
+
+    server.registerTool(
+        'list_templates',
+        {
+            title: 'List message templates',
+            description:
+                'Lists the message templates of a number\'s WhatsApp Business Account with name, language, status (APPROVED, PENDING, REJECTED) and category. Only APPROVED templates can be sent. Read-only.',
+            inputSchema: { number_id: numberId },
+            annotations: READ,
+        },
+        ({ number_id }) => run((c) => c.listTemplates(number_id)),
+    );
+
+    server.registerTool(
+        'list_deliveries',
+        {
+            title: 'List webhook deliveries',
+            description:
+                'Lists recent webhook deliveries from AutomiQ to the account\'s own webhook, newest first, with whether each succeeded and a short error code when it failed. Use it to find out why incoming messages are not reaching the customer\'s system. It never contains message content. Read-only.',
+            inputSchema: {
+                status: z.enum(['delivered', 'failed', 'skipped']).optional().describe('Only deliveries with this result.'),
+                number_id: numberId.optional(),
+                limit: z.number().int().min(1).max(100).optional().describe('How many to return. Default 25, at most 100.'),
+                before: z.string().max(200).optional().describe('The next_cursor of the previous page, passed back unchanged.'),
+            },
+            annotations: READ,
+        },
+        ({ status, number_id, limit, before }) =>
+            run((c) => c.listDeliveries({ status, numberId: number_id, limit, before })),
+    );
+
+    server.registerTool(
+        'get_delivery',
+        {
+            title: 'Get one webhook delivery',
+            description: 'Returns one webhook delivery by its id, from list_deliveries. Metadata only. Read-only.',
+            inputSchema: { id: z.number().int().positive().describe('The delivery id.') },
+            annotations: READ,
+        },
+        ({ id }) => run((c) => c.getDelivery(id)),
+    );
+
+    server.registerTool(
+        'webhook_status',
+        {
+            title: 'Check webhook setup',
+            description:
+                'Says whether the account has a webhook URL (host name only), whether a temporary test URL is active, and the latest delivery result. Read-only.',
+            inputSchema: {},
+            annotations: READ,
+        },
+        () => run((c) => c.webhookStatus()),
+    );
+
+    server.registerTool(
+        'webhook_test',
+        {
+            title: 'Send a webhook test ping',
+            description:
+                'Sends one signed test ping to the account\'s own webhook URL and reports whether it answered. It sends no WhatsApp message to anyone. Limited to 5 per 10 minutes. Needs a key that is allowed to send; a read-only key is refused.',
+            inputSchema: {},
+            annotations: PING,
+        },
+        () => run((c) => c.webhookTest()),
+    );
+
+    server.registerTool(
+        'send_template',
+        {
+            title: 'Send a WhatsApp template message',
+            description:
+                'SENDS A REAL WHATSAPP MESSAGE to a real person, and counts against the account\'s plan. Only call it when the user has asked for this exact message to this exact recipient. Never pick a recipient yourself. Use an APPROVED template from list_templates and the template\'s language code. A 403 or 429 means this key is not allowed to send or has hit its limit: stop and tell the user.',
+            inputSchema: {
+                number_id: numberId,
+                to: phone,
+                template: z.string().min(1).max(512).describe('The template name, from list_templates.'),
+                language: z.string().min(2).max(10).describe('The template language code, for example en, fi or es_CO.'),
+                components: z
+                    .array(
+                        z.object({
+                            type: z.string().describe('header, body or button'),
+                            sub_type: z.string().optional(),
+                            index: z.union([z.string(), z.number()]).optional(),
+                            parameters: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
+                        }),
+                    )
+                    .max(10)
+                    .optional()
+                    .describe('Template variables, in Meta\'s components format. Leave out for templates with no variables.'),
+            },
+            annotations: SEND,
+        },
+        ({ number_id, to, template, language, components }) =>
+            run((c) => c.sendTemplate({ numberId: number_id, to, template, language, components })),
+    );
+
+    server.registerTool(
+        'send_text',
+        {
+            title: 'Send a free text WhatsApp message',
+            description:
+                'SENDS A REAL WHATSAPP MESSAGE to a real person. WhatsApp only allows free text within 24 hours after the customer last wrote to the number, and this key must have free text enabled, otherwise it is refused. Only call it when the user has asked for this exact message to this exact recipient. Prefer send_template. A 403 or 429 means stop and tell the user.',
+            inputSchema: {
+                number_id: numberId,
+                to: phone,
+                body: z.string().min(1).max(4096).describe('The message text.'),
+            },
+            annotations: SEND,
+        },
+        ({ number_id, to, body }) => run((c) => c.sendText({ numberId: number_id, to, body })),
+    );
+}
+
+export const TOOL_NAMES = [
+    'get_account',
+    'list_numbers',
+    'get_number',
+    'list_templates',
+    'list_deliveries',
+    'get_delivery',
+    'webhook_status',
+    'webhook_test',
+    'send_template',
+    'send_text',
+] as const;

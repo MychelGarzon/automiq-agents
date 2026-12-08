@@ -1,0 +1,40 @@
+{
+  "name": "@automiq/cli",
+  "version": "0.1.0",
+  "description": "Command line for the AutomiQ WhatsApp gateway, for scripts and AI agents that have a shell.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "automiq": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MychelGarzon/automiq-agents.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://www.automiq.fi/whatsapp",
+  "keywords": [
+    "whatsapp",
+    "cli",
+    "automiq",
+    "ai-agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsup"
+  },
+  "devDependencies": {
+    "@automiq/client": "^0.1.0"
+  }
+}
