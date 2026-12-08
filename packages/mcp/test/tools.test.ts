@@ -55,6 +55,15 @@ describe('tool list', () => {
             );
         }
     });
+
+    it('says webhook_test refuses both read-only and send keys', async () => {
+        const { client } = await connect(() => json({}));
+        const { tools } = await client.listTools();
+        const description = tools.find((t) => t.name === 'webhook_test')!.description;
+        expect(description).toContain('read-only key');
+        expect(description).toContain('send key');
+        expect(description).toContain('refused');
+    });
 });
 
 describe('calls', () => {
