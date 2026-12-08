@@ -172,6 +172,62 @@ describe('errors', () => {
     });
 });
 
+describe('send failures with no answer', () => {
+    const numberId = '200000000000001';
+    const to = '358401234567';
+    const sends = {
+        sendTemplate: (c: AutomiQClient) => c.sendTemplate({ numberId, to, template: 't', language: 'en' }),
+        sendText: (c: AutomiQClient) => c.sendText({ numberId, to, body: 'hi' }),
+    };
+    const failures = [
+        ['timeout', 'TimeoutError', 'The gateway did not answer in time. The message may still have been sent. Do not send it again. Tell the user and let them confirm whether it arrived.', 'The gateway did not answer in time.'],
+        ['network_error', 'TypeError', 'Could not reach the gateway. The message may or may not have been sent. Do not send it again. Tell the user and let them confirm whether it arrived.', 'Could not reach the gateway.'],
+    ] as const;
+    const thrown = (name: string) => Object.assign(new Error(`failed with ${KEY}`), { name });
+
+    describe.each(failures)('%s', (code, name, sendMessage, plainMessage) => {
+        it.each(Object.entries(sends))('%s warns not to send again, tries once and never shows the key', async (_name, send) => {
+            const { client, fetchMock } = make(() => {
+                throw thrown(name);
+            });
+            const error = (await send(client).catch((e) => e)) as AutomiQError;
+            expect(error).toMatchObject({ code, status: 0, message: sendMessage });
+            expect(`${error.message} ${error.stack} ${JSON.stringify(error)}`).not.toContain(KEY);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
+
+        it('says the same when the answer breaks off while the body is read', async () => {
+            const { client } = make(() => {
+                const response = new Response('{}');
+                Object.defineProperty(response, 'text', { value: () => Promise.reject(thrown(name)) });
+                return response;
+            });
+            await expect(sends.sendText(client)).rejects.toMatchObject({ code, message: sendMessage });
+        });
+
+        it('keeps the plain message for reads and the webhook test', async () => {
+            const { client } = make(() => {
+                throw thrown(name);
+            });
+            await expect(client.getAccount()).rejects.toMatchObject({ code, message: plainMessage });
+            await expect(client.webhookTest()).rejects.toMatchObject({ code, message: plainMessage });
+        });
+    });
+});
+
+describe('gateway error_code', () => {
+    it.each([
+        [403, 'scope_send_only', 'This API key can read and send messages only.'],
+        [503, 'key_daily_cap_unavailable', "Today's count could not be checked."],
+    ])('maps %i %s without showing the key', async (status, code, message) => {
+        const { client, fetchMock } = make(() => json({ error: { message: `${message} ${KEY}`, code: status, error_code: code } }, status));
+        const error = (await client.webhookTest().catch((e) => e)) as AutomiQError;
+        expect(error).toMatchObject({ status, code });
+        expect(`${error.message} ${JSON.stringify(error)}`).not.toContain(KEY);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('redactKey', () => {
     it('hides every key in a text', () => {
         expect(redactKey(`a ${KEY} b ${KEY}`)).toBe('a amq_live_[redacted] b amq_live_[redacted]');

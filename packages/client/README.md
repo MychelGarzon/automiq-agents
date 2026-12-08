@@ -28,7 +28,7 @@ try {
 
 - Base URL defaults to `https://www.automiq.fi/api/gateway` (override with `baseUrl` or `AUTOMIQ_BASE_URL`).
 - The key is sent as a bearer token and is never logged. Text that looks like a key is redacted from errors.
-- GETs retry once on a 502. Sends are never retried.
+- GETs retry once on a 502. Sends are never retried. A send that times out or loses the connection may still have gone out, so confirm before sending it again.
 - Redirects are refused. Calls time out after 10 seconds.
 - Needs Node 20 or newer. No runtime dependencies.
 

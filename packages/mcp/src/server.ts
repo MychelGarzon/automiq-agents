@@ -2,7 +2,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { registerTools, type ClientSource } from './tools.js';
 
 export const SERVER_NAME = 'automiq';
-export const SERVER_VERSION = '0.1.0';
+/** Must match the version in package.json; a test fails if it does not. */
+export const SERVER_VERSION = '0.1.3';
 
 // Largest number of array items and object members one tool call may carry. A real template call
 // has a few dozen, so this only stops oversized input before it is validated.

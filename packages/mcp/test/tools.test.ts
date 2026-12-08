@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { AutomiQClient } from '@automiq/client';
-import { createServer, TOOL_NAMES } from '../src/index.js';
+import { createServer, SERVER_VERSION, TOOL_NAMES } from '../src/index.js';
 
 const KEY = 'amq_live_TestKey1234567890abcdefghijklmnopqrstuv';
 const NUMBER = '200000000000001';
@@ -24,6 +25,15 @@ async function connect(handler: (url: URL, init: RequestInit) => Response) {
 type Content = { type: string; text: string }[];
 const textOf = (result: unknown) => ((result as { content: Content }).content[0] as { text: string }).text;
 
+describe('server version', () => {
+    it('matches the package version', async () => {
+        const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+        expect(SERVER_VERSION).toBe(pkg.version);
+        const { client } = await connect(() => json({}));
+        expect(client.getServerVersion()?.version).toBe(pkg.version);
+    });
+});
+
 describe('tool list', () => {
     it('lists every tool with a description and the right annotations', async () => {
         const { client } = await connect(() => json({}));
@@ -40,6 +50,9 @@ describe('tool list', () => {
             expect(byName[name]!.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
             expect(byName[name]!.description).toContain('REAL WHATSAPP MESSAGE');
             expect(byName[name]!.description).toMatch(/stop/i);
+            expect(byName[name]!.description).toContain(
+                'A send is never retried. After any error, tell the user and let them confirm before sending again. list_deliveries cannot confirm a specific message.',
+            );
         }
     });
 });
@@ -106,6 +119,49 @@ describe('calls', () => {
         const result = await client.callTool({ name: 'send_text', arguments: { number_id: NUMBER, to: '358401234567', body: 'hi' } });
         expect(textOf(result)).toMatch(/key_daily_cap/);
         expect(textOf(result)).toMatch(/600 seconds/);
+    });
+
+    const send = { name: 'send_template', arguments: { number_id: NUMBER, to: '358401234567', template: 't', language: 'en' } };
+
+    it('passes on the warning when a send gets no answer', async () => {
+        const { client, fetchMock } = await connect(() => {
+            throw Object.assign(new Error(`slow ${KEY}`), { name: 'TimeoutError' });
+        });
+        const text = textOf(await client.callTool(send));
+        expect(text).toBe(
+            'Error timeout: The gateway did not answer in time. The message may still have been sent. Do not send it again. Tell the user and let them confirm whether it arrived.',
+        );
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('says what a send-only key can do on scope_send_only', async () => {
+        const { client } = await connect(() =>
+            json({ error: { message: `This API key can read and send messages only. ${KEY}`, code: 403, error_code: 'scope_send_only' } }, 403),
+        );
+        const result = await client.callTool({ name: 'webhook_test', arguments: {} });
+        expect(result.isError).toBe(true);
+        const text = textOf(result);
+        expect(text).toBe('Error scope_send_only (HTTP 403): This key is not allowed to make this call. Stop and tell the user.');
+        expect(text).not.toContain(KEY);
+    });
+
+    it.each([
+        ['without', {}],
+        ['with', { 'Retry-After': '30' }],
+    ])('does not invite a retry on key_daily_cap_unavailable %s a retry header', async (_label, headers) => {
+        const { client, fetchMock } = await connect(
+            () =>
+                new Response(JSON.stringify({ error: { message: `Count not checked. ${KEY}`, code: 503, error_code: 'key_daily_cap_unavailable' } }), {
+                    status: 503,
+                    headers: { 'Content-Type': 'application/json', ...headers },
+                }),
+        );
+        const text = textOf(await client.callTool(send));
+        expect(text).toContain('key_daily_cap_unavailable (HTTP 503)');
+        expect(text).toContain('Stop and tell the user to try again later. Do not retry in a loop.');
+        expect(text).not.toMatch(/Retry after/);
+        expect(text).not.toContain(KEY);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('works with a client resolved per call', async () => {

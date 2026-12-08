@@ -22,6 +22,14 @@ const KEY_PATTERN = /amq_live_[A-Za-z0-9_-]+/g;
 const PHONE_PATTERN = /^[1-9]\d{6,14}$/;
 const ID_PATTERN = /^[1-9]\d{4,30}$/;
 
+// A send that got no answer may still have reached WhatsApp, so these tell the caller not to repeat it.
+const SEND_UNCERTAIN = 'Do not send it again. Tell the user and let them confirm whether it arrived.';
+const SEND_TIMEOUT_MESSAGE = `The gateway did not answer in time. The message may still have been sent. ${SEND_UNCERTAIN}`;
+const SEND_NETWORK_MESSAGE = `Could not reach the gateway. The message may or may not have been sent. ${SEND_UNCERTAIN}`;
+
+/** Codes taken from the gateway's error.error_code, which the status and message alone do not tell apart. */
+const GATEWAY_CODES = new Set(['scope_send_only', 'key_daily_cap_unavailable']);
+
 export interface ClientOptions {
     apiKey: string;
     /** Defaults to AUTOMIQ_BASE_URL, then https://www.automiq.fi/api/gateway. */
@@ -35,6 +43,8 @@ export interface ClientOptions {
 interface RequestOptions {
     query?: Record<string, string | number | undefined>;
     body?: unknown;
+    /** True for a call that sends a WhatsApp message. */
+    sendsMessage?: boolean;
 }
 
 /** Removes anything that looks like an AutomiQ key from text that may reach a log or an agent. */
@@ -106,6 +116,7 @@ export class AutomiQClient {
         if (!input.template?.trim()) throw invalid('Template name is required.');
         if (!input.language?.trim()) throw invalid('Template language is required.');
         return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${input.numberId}/messages`, {
+            sendsMessage: true,
             body: {
                 messaging_product: 'whatsapp',
                 to: input.to,
@@ -126,6 +137,7 @@ export class AutomiQClient {
         if (!input.body?.trim()) throw invalid('Message body is required.');
         if (input.body.length > 4096) throw invalid('Message body is longer than 4096 characters.');
         return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${input.numberId}/messages`, {
+            sendsMessage: true,
             body: { messaging_product: 'whatsapp', to: input.to, type: 'text', text: { body: input.body } },
         });
     }
@@ -156,6 +168,7 @@ export class AutomiQClient {
         if (options.body !== undefined) headers['Content-Type'] = 'application/json';
 
         let response: Response;
+        let text: string;
         try {
             response = await this.#fetch(url, {
                 method,
@@ -164,16 +177,23 @@ export class AutomiQClient {
                 signal: AbortSignal.timeout(this.#timeoutMs),
                 redirect: 'error',
             });
+            // The timeout also covers the body, so reading it belongs in the same try.
+            text = await response.text();
         } catch (error) {
             const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
             throw new AutomiQError(
                 0,
                 timedOut ? 'timeout' : 'network_error',
-                timedOut ? 'The gateway did not answer in time.' : 'Could not reach the gateway.',
+                timedOut
+                    ? options.sendsMessage
+                        ? SEND_TIMEOUT_MESSAGE
+                        : 'The gateway did not answer in time.'
+                    : options.sendsMessage
+                      ? SEND_NETWORK_MESSAGE
+                      : 'Could not reach the gateway.',
             );
         }
 
-        const text = await response.text();
         if (response.ok) {
             try {
                 return JSON.parse(text) as T;
@@ -203,10 +223,12 @@ function assertPhone(value: string): void {
 function toError(response: Response, text: string): AutomiQError {
     let message = '';
     let upstreamCode = '';
+    let gatewayCode = '';
     try {
-        const parsed = JSON.parse(text) as { error?: { message?: unknown; code?: unknown; type?: unknown } };
+        const parsed = JSON.parse(text) as { error?: { message?: unknown; code?: unknown; error_code?: unknown } };
         if (typeof parsed.error?.message === 'string') message = parsed.error.message;
         if (parsed.error?.code !== undefined) upstreamCode = String(parsed.error.code);
+        if (typeof parsed.error?.error_code === 'string') gatewayCode = parsed.error.error_code;
     } catch {
         // not JSON: fall back to the status text below
     }
@@ -214,7 +236,7 @@ function toError(response: Response, text: string): AutomiQError {
 
     const retryAfter = Number(response.headers.get('retry-after'));
     const retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined;
-    return new AutomiQError(response.status, codeFor(response.status, message, upstreamCode), message, retryAfterSeconds);
+    return new AutomiQError(response.status, GATEWAY_CODES.has(gatewayCode) ? gatewayCode : codeFor(response.status, message, upstreamCode), message, retryAfterSeconds);
 }
 
 function codeFor(status: number, message: string, upstreamCode: string): string {
