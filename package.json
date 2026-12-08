@@ -16,7 +16,8 @@
   "scripts": {
     "build": "npm run build -w @automiq/client && npm run build -w @automiq/mcp && npm run build -w @automiq/cli",
     "test": "vitest run",
-    "lint": "tsc -p packages/client --noEmit && tsc -p packages/mcp --noEmit && tsc -p packages/cli --noEmit"
+    "lint": "tsc -p packages/client --noEmit && tsc -p packages/mcp --noEmit && tsc -p packages/cli --noEmit",
+    "check-bins": "node scripts/check-bins.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

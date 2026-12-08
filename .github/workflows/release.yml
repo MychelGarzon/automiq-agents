@@ -1,10 +1,16 @@
 name: Release
+
+# Uses npm trusted publishing (OIDC), so no npm token is stored.
+# Each package must list this repository and release.yml as its trusted publisher on npmjs.com.
+
 on:
   push:
-    tags: ['v*']
+    tags: ["v*"]
+
 permissions:
   contents: read
   id-token: write
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -19,10 +25,8 @@ jobs:
         run: npm install -g npm@latest
       - run: npm ci
       - run: npm run build
+      - run: npm run check-bins
       - run: npm run lint
       - run: npm test
-      # Trusted publishing: no npm token is stored. Each package must have this repository and
-      # the file release.yml set as its trusted publisher on npmjs.com.
-      - run: npm publish -w @automiq/client --access public --provenance
-      - run: npm publish -w @automiq/mcp --access public --provenance
-      - run: npm publish -w @automiq/cli --access public --provenance
+      - name: Publish packages not yet on npm
+        run: node scripts/publish.mjs
