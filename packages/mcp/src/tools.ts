@@ -20,12 +20,13 @@ const phone = z
 const STOP_NOTE =
     'Stop and tell the user. Do not retry, do not look for another way to send, and do not try other keys or numbers.';
 
-const SEND_ONLY_NOTE =
-    'Stop and tell the user that this key can only read and send templates. Do not retry, do not look for another way, and do not try other keys or numbers.';
+// Replaces the gateway's own text, which suggests using another key.
+const SEND_ONLY_MESSAGE = 'This key is not allowed to make this call. Stop and tell the user.';
 
 const CAP_UNAVAILABLE_NOTE = 'Stop and tell the user to try again later. Do not retry in a loop.';
 
-const RETRY_RULE = 'A send is never retried. After any error, check list_deliveries before trying again.';
+const RETRY_RULE = 
+    'A send is never retried. After any error, tell the user and let them confirm before sending again. list_deliveries cannot confirm a specific message.';
 
 function ok(value: unknown): ToolResult {
     return { content: [{ type: 'text', text: JSON.stringify(value) }] };
@@ -36,14 +37,18 @@ export function failure(error: unknown): ToolResult {
     if (error instanceof AutomiQError) {
         const stop = error.status === 401 || error.status === 403 || error.status === 429;
         let note = stop ? STOP_NOTE : '';
-        if (error.code === 'scope_send_only') note = SEND_ONLY_NOTE;
         if (error.code === 'key_daily_cap_unavailable') note = CAP_UNAVAILABLE_NOTE;
         // No wait time for an unavailable cap: a number of seconds invites a retry loop.
         const wait =
             error.retryAfterSeconds && error.code !== 'key_daily_cap_unavailable'
                 ? ` Retry after ${error.retryAfterSeconds} seconds at the earliest.`
                 : '';
-        const message = error.message.replace(/\.+$/, '');
+        let message = error.message;
+        if (error.code === 'scope_send_only') {
+            message = SEND_ONLY_MESSAGE;
+            note = '';
+        }
+        message = message.replace(/\.+$/, '');
         const text = `Error ${error.code}${error.status ? ` (HTTP ${error.status})` : ''}: ${message}.${wait}${note ? ` ${note}` : ''}`;
         return { content: [{ type: 'text', text }], isError: true };
     }

@@ -23,7 +23,7 @@ const PHONE_PATTERN = /^[1-9]\d{6,14}$/;
 const ID_PATTERN = /^[1-9]\d{4,30}$/;
 
 // A send that got no answer may still have reached WhatsApp, so these tell the caller not to repeat it.
-const SEND_UNCERTAIN = 'Do not send it again. Check list_deliveries first.';
+const SEND_UNCERTAIN = 'Do not send it again. Tell the user and let them confirm whether it arrived.';
 const SEND_TIMEOUT_MESSAGE = `The gateway did not answer in time. The message may still have been sent. ${SEND_UNCERTAIN}`;
 const SEND_NETWORK_MESSAGE = `Could not reach the gateway. The message may or may not have been sent. ${SEND_UNCERTAIN}`;
 

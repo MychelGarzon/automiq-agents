@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { AutomiQClient } from '@automiq/client';
-import { createServer, TOOL_NAMES } from '../src/index.js';
+import { createServer, SERVER_VERSION, TOOL_NAMES } from '../src/index.js';
 
 const KEY = 'amq_live_TestKey1234567890abcdefghijklmnopqrstuv';
 const NUMBER = '200000000000001';
@@ -24,6 +25,15 @@ async function connect(handler: (url: URL, init: RequestInit) => Response) {
 type Content = { type: string; text: string }[];
 const textOf = (result: unknown) => ((result as { content: Content }).content[0] as { text: string }).text;
 
+describe('server version', () => {
+    it('matches the package version', async () => {
+        const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+        expect(SERVER_VERSION).toBe(pkg.version);
+        const { client } = await connect(() => json({}));
+        expect(client.getServerVersion()?.version).toBe(pkg.version);
+    });
+});
+
 describe('tool list', () => {
     it('lists every tool with a description and the right annotations', async () => {
         const { client } = await connect(() => json({}));
@@ -40,7 +50,9 @@ describe('tool list', () => {
             expect(byName[name]!.annotations).toMatchObject({ readOnlyHint: false, openWorldHint: true });
             expect(byName[name]!.description).toContain('REAL WHATSAPP MESSAGE');
             expect(byName[name]!.description).toMatch(/stop/i);
-            expect(byName[name]!.description).toContain('A send is never retried. After any error, check list_deliveries before trying again.');
+            expect(byName[name]!.description).toContain(
+                'A send is never retried. After any error, tell the user and let them confirm before sending again. list_deliveries cannot confirm a specific message.',
+            );
         }
     });
 });
@@ -117,7 +129,7 @@ describe('calls', () => {
         });
         const text = textOf(await client.callTool(send));
         expect(text).toBe(
-            'Error timeout: The gateway did not answer in time. The message may still have been sent. Do not send it again. Check list_deliveries first.',
+            'Error timeout: The gateway did not answer in time. The message may still have been sent. Do not send it again. Tell the user and let them confirm whether it arrived.',
         );
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
@@ -129,8 +141,7 @@ describe('calls', () => {
         const result = await client.callTool({ name: 'webhook_test', arguments: {} });
         expect(result.isError).toBe(true);
         const text = textOf(result);
-        expect(text).toContain('scope_send_only (HTTP 403)');
-        expect(text).toContain('Stop and tell the user that this key can only read and send templates.');
+        expect(text).toBe('Error scope_send_only (HTTP 403): This key is not allowed to make this call. Stop and tell the user.');
         expect(text).not.toContain(KEY);
     });
 

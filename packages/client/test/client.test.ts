@@ -180,8 +180,8 @@ describe('send failures with no answer', () => {
         sendText: (c: AutomiQClient) => c.sendText({ numberId, to, body: 'hi' }),
     };
     const failures = [
-        ['timeout', 'TimeoutError', 'The gateway did not answer in time. The message may still have been sent. Do not send it again. Check list_deliveries first.', 'The gateway did not answer in time.'],
-        ['network_error', 'TypeError', 'Could not reach the gateway. The message may or may not have been sent. Do not send it again. Check list_deliveries first.', 'Could not reach the gateway.'],
+        ['timeout', 'TimeoutError', 'The gateway did not answer in time. The message may still have been sent. Do not send it again. Tell the user and let them confirm whether it arrived.', 'The gateway did not answer in time.'],
+        ['network_error', 'TypeError', 'Could not reach the gateway. The message may or may not have been sent. Do not send it again. Tell the user and let them confirm whether it arrived.', 'Could not reach the gateway.'],
     ] as const;
     const thrown = (name: string) => Object.assign(new Error(`failed with ${KEY}`), { name });
 

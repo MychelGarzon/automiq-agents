@@ -81,6 +81,7 @@ The gateway keeps no message bodies, so there is no tool that reads customer mes
 - A `send` key sends templates only by default, with a daily cap.
 - Recipients must be in international format, digits only, no plus (`358401234567`). Anything else is refused before a call is made.
 - A refused call (403) or a limit (429) tells the agent to stop and tell you. It does not retry or look for another way.
+- A send is never retried. After any send error, confirm whether the message arrived before sending it again. `list_deliveries` lists webhook deliveries and cannot confirm a specific message.
 - Errors never contain the raw response or the key. Keys that appear in text are redacted.
 - Redirects are refused, so a key cannot be sent to another host.
 - Every call is logged by AutomiQ with the key and the tool, never the message text.
@@ -93,7 +94,7 @@ The gateway keeps no message bodies, so there is no tool that reads customer mes
 | `invalid_key` (401) | The key is wrong or revoked. Create a new one in the portal. |
 | `scope_read_only` (403) | The key cannot send. Create a `send` key if you want that. |
 | `scope_template_only` (403) | The key may only send templates. Use `send_template`. |
-| `scope_send_only` (403) | The key can only read and send messages. |
+| `scope_send_only` (403) | The key is not allowed to make this call. |
 | `key_daily_cap_unavailable` (503) | The daily cap could not be checked, so nothing was sent. Try again later. |
 | `key_daily_cap` (429) | The key reached its daily send cap. Try again after the time given. |
 | `rate_limited` (429) | Too many calls. Wait for the time given. |
