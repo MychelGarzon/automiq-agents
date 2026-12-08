@@ -1,19 +1,42 @@
 {
   "name": "@automiq/client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Typed client for the AutomiQ WhatsApp gateway (official WhatsApp Cloud API).",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   },
-  "files": ["dist", "README.md", "LICENSE"],
-  "engines": { "node": ">=20" },
-  "repository": { "type": "git", "url": "git+https://github.com/MychelGarzon/automiq-agents.git", "directory": "packages/client" },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MychelGarzon/automiq-agents.git",
+    "directory": "packages/client"
+  },
   "homepage": "https://www.automiq.fi/whatsapp",
-  "keywords": ["whatsapp", "whatsapp-cloud-api", "automiq", "gateway"],
-  "publishConfig": { "access": "public", "provenance": true },
-  "scripts": { "build": "tsup" }
+  "keywords": [
+    "whatsapp",
+    "whatsapp-cloud-api",
+    "automiq",
+    "gateway"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsup"
+  }
 }

@@ -1,11 +1,11 @@
 {
   "name": "@automiq/cli",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Command line for the AutomiQ WhatsApp gateway, for scripts and AI agents that have a shell.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "automiq": "./dist/cli.js"
+    "automiq": "dist/cli.js"
   },
   "files": [
     "dist",

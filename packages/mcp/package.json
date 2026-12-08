@@ -1,22 +1,48 @@
 {
   "name": "@automiq/mcp",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "MCP server for the AutomiQ WhatsApp gateway. Lets AI agents check a WhatsApp setup and send approved templates.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "bin": { "automiq-mcp": "./dist/bin.js" },
-  "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  "bin": {
+    "automiq-mcp": "dist/bin.js"
   },
-  "files": ["dist", "README.md", "LICENSE"],
-  "engines": { "node": ">=20" },
-  "repository": { "type": "git", "url": "git+https://github.com/MychelGarzon/automiq-agents.git", "directory": "packages/mcp" },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MychelGarzon/automiq-agents.git",
+    "directory": "packages/mcp"
+  },
   "homepage": "https://www.automiq.fi/whatsapp",
-  "keywords": ["mcp", "model-context-protocol", "whatsapp", "automiq", "ai-agents"],
-  "publishConfig": { "access": "public", "provenance": true },
-  "scripts": { "build": "tsup" },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "whatsapp",
+    "automiq",
+    "ai-agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsup"
+  },
   "dependencies": {
     "@automiq/client": "^0.1.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
