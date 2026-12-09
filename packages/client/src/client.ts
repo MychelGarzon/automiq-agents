@@ -1,4 +1,5 @@
 import { AutomiQError } from './errors.js';
+import { deriveParameters } from './parameters.js';
 import type {
     Account,
     DeliveryPage,
@@ -9,6 +10,7 @@ import type {
     SendResult,
     SendTemplateInput,
     SendTextInput,
+    ListedTemplate,
     Template,
     WebhookStatus,
     WebhookTestResult,
@@ -82,9 +84,11 @@ export class AutomiQClient {
         return this.#get(`/numbers/${numberId}`);
     }
 
-    async listTemplates(numberId: string): Promise<{ data: Template[]; truncated: boolean }> {
+    async listTemplates(numberId: string): Promise<{ data: ListedTemplate[]; truncated: boolean }> {
         assertId(numberId);
-        return this.#get('/templates', { query: { number_id: numberId } });
+        const answer = await this.#get<{ data: Template[]; truncated: boolean }>('/templates', { query: { number_id: numberId } });
+        // Every field the gateway sent stays as it was; parameters is added next to them.
+        return { ...answer, data: answer.data.map((t) => ({ ...t, parameters: deriveParameters(t.components) })) };
     }
 
     listDeliveries(options: ListDeliveriesOptions = {}): Promise<DeliveryPage> {

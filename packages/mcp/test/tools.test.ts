@@ -66,6 +66,21 @@ describe('tool list', () => {
     });
 });
 
+describe('template parameters', () => {
+    it('tells the agent to list templates first and returns parameters', async () => {
+        const { client } = await connect(() =>
+            json({ data: [{ id: '1', name: 't', language: 'en', status: 'APPROVED', category: 'UTILITY', components: [{ type: 'BODY', text: 'Hi {{1}}' }] }], truncated: false }),
+        );
+        const { tools } = await client.listTools();
+        const send = tools.find((t) => t.name === 'send_template')!;
+        expect(send.description).toContain('Call list_templates before send_template');
+        expect(send.description).toContain('parameters field');
+        const out = JSON.parse(textOf(await client.callTool({ name: 'list_templates', arguments: { number_id: NUMBER } })));
+        expect(out.data[0].parameters.body.count).toBe(1);
+        expect(out.data[0].status).toBe('APPROVED');
+    });
+});
+
 describe('calls', () => {
     it('returns compact JSON from a read tool', async () => {
         const { client, fetchMock } = await connect(() => json({ data: [{ phone_number_id: NUMBER, waba_id: '1', display_phone_number: '+358 40' }] }));

@@ -1,6 +1,6 @@
 {
   "name": "@automiq/cli",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Command line for the AutomiQ WhatsApp gateway, for scripts and AI agents that have a shell.",
   "license": "MIT",
   "type": "module",
@@ -35,6 +35,6 @@
     "build": "tsup"
   },
   "devDependencies": {
-    "@automiq/client": "^0.1.4"
+    "@automiq/client": "^0.1.5"
   }
 }

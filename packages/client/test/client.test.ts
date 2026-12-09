@@ -233,3 +233,66 @@ describe('redactKey', () => {
         expect(redactKey(`a ${KEY} b ${KEY}`)).toBe('a amq_live_[redacted] b amq_live_[redacted]');
     });
 });
+
+describe('template parameters', () => {
+    const list = async (components: unknown) => {
+        const { client } = make(() => json({ data: [{ id: '1', name: 't', language: 'en', status: 'APPROVED', category: 'UTILITY', components }], truncated: false }));
+        return (await client.listTemplates('200000000000001')).data[0]!;
+    };
+
+    it('counts numbered variables in header, body and buttons and keeps the gateway fields', async () => {
+        const t = await list([
+            { type: 'HEADER', format: 'TEXT', text: 'Order {{1}}', example: { header_text: ['A-1'] } },
+            { type: 'BODY', text: 'Hi {{1}}, ref {{2}}', example: { body_text: [['Mychel', 'A-123']] } },
+            {
+                type: 'BUTTONS',
+                buttons: [
+                    { type: 'QUICK_REPLY', text: 'Ok' },
+                    { type: 'URL', text: 'Track', url: 'https://x.test/{{1}}', example: ['https://x.test/abc'] },
+                    { type: 'COPY_CODE', example: 'SAVE10' },
+                ],
+            },
+        ]);
+        expect([t.id, t.name, t.language, t.status, t.category]).toEqual(['1', 't', 'en', 'APPROVED', 'UTILITY']);
+        expect(t.parameters.header).toMatchObject({ format: 'numbered', count: 1, examples: ['A-1'] });
+        expect(t.parameters.body).toMatchObject({ format: 'numbered', count: 2, names: ['1', '2'], examples: ['Mychel', 'A-123'] });
+        expect(t.parameters.buttons.map((b) => [b.index, b.type, b.count, b.examples])).toEqual([
+            [0, 'QUICK_REPLY', 0, []],
+            [1, 'URL', 1, ['https://x.test/abc']],
+            [2, 'COPY_CODE', 1, ['SAVE10']],
+        ]);
+        expect(t.parameters.cards).toEqual([]);
+    });
+
+    it('counts named variables once each and reports missing parts as null', async () => {
+        const t = await list([
+            {
+                type: 'BODY',
+                text: 'Hi {{first_name}}, {{first_name}} owes {{amount}}',
+                example: { body_text_named_params: [{ param_name: 'first_name', example: 'Ana' }, { param_name: 'amount', example: '5' }] },
+            },
+        ]);
+        expect(t.parameters.body).toMatchObject({ format: 'named', count: 2, names: ['first_name', 'amount'], examples: ['Ana', '5'] });
+        expect(t.parameters.header).toBeNull();
+        expect(t.parameters.buttons).toEqual([]);
+    });
+
+    it('reports each carousel card separately and keeps Flow button fields', async () => {
+        const card = (n: number) => ({
+            components: [
+                { type: 'HEADER', format: 'IMAGE' },
+                { type: 'BODY', text: n === 0 ? 'Deal {{1}}' : 'Plain card' },
+                { type: 'BUTTONS', buttons: [{ type: 'URL', url: 'https://x.test/{{1}}', example: ['https://x.test/a'] }] },
+            ],
+        });
+        const t = await list([
+            { type: 'BODY', text: 'Look' },
+            { type: 'BUTTONS', buttons: [{ type: 'FLOW', text: 'Open', flow_id: '99', flow_action: 'navigate', navigate_screen: 'HOME' }] },
+            { type: 'CAROUSEL', cards: [card(0), card(1)] },
+        ]);
+        expect(t.parameters.buttons[0]).toMatchObject({ type: 'FLOW', count: 0, flow_id: '99', flow_action: 'navigate', navigate_screen: 'HOME' });
+        expect(t.parameters.cards).toHaveLength(2);
+        expect(t.parameters.cards[0]).toMatchObject({ index: 0, header: { media: 'IMAGE', count: 0 }, body: { count: 1 }, buttons: [{ count: 1 }] });
+        expect(t.parameters.cards[1]).toMatchObject({ index: 1, body: { count: 0, format: 'none' } });
+    });
+});
