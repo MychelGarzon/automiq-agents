@@ -30,7 +30,7 @@ export AUTOMIQ_API_KEY=amq_live_...
 **Claude Code, local server**
 
 ```bash
-claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.6
+claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.7
 ```
 
 **Claude Code, hosted server**
@@ -45,7 +45,7 @@ claude mcp add --transport http automiq https://www.automiq.fi/mcp --header "Aut
 codex mcp add automiq --url https://www.automiq.fi/mcp --bearer-token-env-var AUTOMIQ_API_KEY
 ```
 
-**Any MCP client, local server:** run `npx -y @automiq/mcp@0.1.6` with `AUTOMIQ_API_KEY` in its environment.
+**Any MCP client, local server:** run `npx -y @automiq/mcp@0.1.7` with `AUTOMIQ_API_KEY` in its environment.
 
 The hosted endpoint is `https://www.automiq.fi/mcp`. Keep the `www`: `automiq.fi` redirects, and the redirect drops the `Authorization` header. The hosted endpoint is added in a later release. Until it is live, use the local server.
 
