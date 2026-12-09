@@ -1,6 +1,6 @@
 {
   "name": "@automiq/mcp",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "MCP server for the AutomiQ WhatsApp gateway. Lets AI agents check a WhatsApp setup and send approved templates.",
   "license": "MIT",
   "type": "module",
@@ -44,7 +44,7 @@
     "build": "tsup"
   },
   "dependencies": {
-    "@automiq/client": "^0.1.5",
+    "@automiq/client": "^0.1.6",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "zod": "^4.6.7"
   }

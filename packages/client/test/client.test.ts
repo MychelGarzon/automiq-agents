@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AutomiQClient, AutomiQError, redactKey } from '../src/index.js';
+import { AutomiQClient, AutomiQError, deriveParameters, redactKey } from '../src/index.js';
 
 const KEY = 'amq_live_TestKey1234567890abcdefghijklmnopqrstuv';
 
@@ -198,9 +198,8 @@ describe('send failures with no answer', () => {
 
         it('says the same when the answer breaks off while the body is read', async () => {
             const { client } = make(() => {
-                const response = new Response('{}');
-                Object.defineProperty(response, 'text', { value: () => Promise.reject(thrown(name)) });
-                return response;
+                // A body stream that fails part way, as a dropped connection does.
+                return new Response(new ReadableStream({ pull: (controller) => controller.error(thrown(name)) }));
             });
             await expect(sends.sendText(client)).rejects.toMatchObject({ code, message: sendMessage });
         });
@@ -232,6 +231,10 @@ describe('redactKey', () => {
     it('hides every key in a text', () => {
         expect(redactKey(`a ${KEY} b ${KEY}`)).toBe('a amq_live_[redacted] b amq_live_[redacted]');
     });
+
+    it('hides keys with any prefix word', () => {
+        expect(redactKey('x amq_test_Abc123_def y amq_sandbox_Zz9 z')).toBe('x amq_test_[redacted] y amq_sandbox_[redacted] z');
+    });
 });
 
 describe('template parameters', () => {
@@ -254,14 +257,14 @@ describe('template parameters', () => {
             },
         ]);
         expect([t.id, t.name, t.language, t.status, t.category]).toEqual(['1', 't', 'en', 'APPROVED', 'UTILITY']);
-        expect(t.parameters.header).toMatchObject({ format: 'numbered', count: 1, examples: ['A-1'] });
-        expect(t.parameters.body).toMatchObject({ format: 'numbered', count: 2, names: ['1', '2'], examples: ['Mychel', 'A-123'] });
-        expect(t.parameters.buttons.map((b) => [b.index, b.type, b.count, b.examples])).toEqual([
+        expect(t.parameters!.header).toMatchObject({ format: 'numbered', count: 1, examples: ['A-1'] });
+        expect(t.parameters!.body).toMatchObject({ format: 'numbered', count: 2, names: ['1', '2'], examples: ['Mychel', 'A-123'] });
+        expect(t.parameters!.buttons.map((b) => [b.index, b.type, b.count, b.examples])).toEqual([
             [0, 'QUICK_REPLY', 0, []],
             [1, 'URL', 1, ['https://x.test/abc']],
             [2, 'COPY_CODE', 1, ['SAVE10']],
         ]);
-        expect(t.parameters.cards).toEqual([]);
+        expect(t.parameters!.cards).toEqual([]);
     });
 
     it('counts named variables once each and reports missing parts as null', async () => {
@@ -272,9 +275,9 @@ describe('template parameters', () => {
                 example: { body_text_named_params: [{ param_name: 'first_name', example: 'Ana' }, { param_name: 'amount', example: '5' }] },
             },
         ]);
-        expect(t.parameters.body).toMatchObject({ format: 'named', count: 2, names: ['first_name', 'amount'], examples: ['Ana', '5'] });
-        expect(t.parameters.header).toBeNull();
-        expect(t.parameters.buttons).toEqual([]);
+        expect(t.parameters!.body).toMatchObject({ format: 'named', count: 2, names: ['first_name', 'amount'], examples: ['Ana', '5'] });
+        expect(t.parameters!.header).toBeNull();
+        expect(t.parameters!.buttons).toEqual([]);
     });
 
     it('reports each carousel card separately and keeps Flow button fields', async () => {
@@ -290,9 +293,172 @@ describe('template parameters', () => {
             { type: 'BUTTONS', buttons: [{ type: 'FLOW', text: 'Open', flow_id: '99', flow_action: 'navigate', navigate_screen: 'HOME' }] },
             { type: 'CAROUSEL', cards: [card(0), card(1)] },
         ]);
-        expect(t.parameters.buttons[0]).toMatchObject({ type: 'FLOW', count: 0, flow_id: '99', flow_action: 'navigate', navigate_screen: 'HOME' });
-        expect(t.parameters.cards).toHaveLength(2);
-        expect(t.parameters.cards[0]).toMatchObject({ index: 0, header: { media: 'IMAGE', count: 0 }, body: { count: 1 }, buttons: [{ count: 1 }] });
-        expect(t.parameters.cards[1]).toMatchObject({ index: 1, body: { count: 0, format: 'none' } });
+        expect(t.parameters!.buttons[0]).toMatchObject({ type: 'FLOW', count: 0, flow_id: '99', flow_action: 'navigate', navigate_screen: 'HOME' });
+        expect(t.parameters!.cards).toHaveLength(2);
+        expect(t.parameters!.cards[0]).toMatchObject({ index: 0, header: { media: 'IMAGE', count: 0 }, body: { count: 1 }, buttons: [{ count: 1 }] });
+        expect(t.parameters!.cards[1]).toMatchObject({ index: 1, body: { count: 0, format: 'none' } });
+    });
+});
+
+describe('template parameters with hostile data', () => {
+    const body = (text: string) => ({ type: 'BODY', text });
+    const derive = (components: unknown) => deriveParameters(components as never);
+
+    it('skips a null component and a null button', () => {
+        expect(derive([null, body('Hi {{1}}'), { type: 'BUTTONS', buttons: [null, { type: 'COPY_CODE' }] }])).toMatchObject({
+            body: { count: 1 },
+            buttons: [{ type: 'COPY_CODE', count: 1 }],
+        });
+    });
+
+    it('ignores a type, text, url or format that is not a string', () => {
+        const out = derive([
+            { type: 5 },
+            { type: {} },
+            { type: 'BODY', text: 123 },
+            { type: 'HEADER', format: 7, text: 'Hi {{1}}' },
+            { type: 'BUTTONS', buttons: [{ type: { toString: null } }, { type: 'URL', url: 5 }] },
+        ]);
+        expect(out.body).toMatchObject({ format: 'none', count: 0 });
+        expect(out.header).toMatchObject({ format: 'numbered', count: 1 });
+        expect(out.buttons.map((b) => [b.type, b.count])).toEqual([['', 0], ['URL', 0]]);
+    });
+
+    it('does not throw on odd shapes', () => {
+        for (const value of [undefined, null, 'x', 7, {}, [1, 'a', [], null], [{ type: 'CAROUSEL', cards: 'x' }], [{ type: 'CAROUSEL', cards: [null, { components: 'x' }] }]]) {
+            expect(() => derive(value)).not.toThrow();
+        }
+    });
+
+    it('marks a template that cannot be read, here a null one, and keeps the others', async () => {
+        const { client } = make(() => json({ data: [null, { id: '2', name: 'b' }], truncated: false }));
+        const out = await client.listTemplates('200000000000001');
+        expect(out.data[0]).toMatchObject({ parameters: null, parameters_error: 'unreadable' });
+        expect(out.data[1]!.parameters).toMatchObject({ header: null, body: null });
+    });
+
+    it.each([
+        ['missing data', {}],
+        ['data null', { data: null }],
+        ['data not an array', { data: {} }],
+        ['null answer', null],
+    ])('returns the answer unchanged when %s', async (_label, answer) => {
+        const { client } = make(() => json(answer));
+        expect(await client.listTemplates('200000000000001')).toEqual(answer);
+    });
+
+    it('counts a distinct placeholder once, and handles many of them fast', () => {
+        expect(derive([body('{{a}} {{a}} {{b}}')]).body).toMatchObject({ count: 2, names: ['a', 'b'] });
+        const many = Array.from({ length: 5000 }, (_, i) => `{{v${i}}}`).join(' ');
+        const start = performance.now();
+        expect(derive([body(many)]).body!.count).toBe(many.length > 4096 ? derive([body(many.slice(0, 4096))]).body!.count : 5000);
+        expect(performance.now() - start).toBeLessThan(500);
+    });
+
+    it('only reads the first 4096 characters of a text', () => {
+        const text = `{{a}} ${' '.repeat(4096)} {{b}}`;
+        expect(derive([body(text)]).body).toMatchObject({ count: 1, names: ['a'] });
+    });
+
+    it('reads at most 10 buttons and 10 cards', () => {
+        const buttons = Array.from({ length: 30 }, () => ({ type: 'QUICK_REPLY' }));
+        const cards = Array.from({ length: 30 }, () => ({ components: [body('{{1}}')] }));
+        const out = derive([{ type: 'BUTTONS', buttons }, { type: 'CAROUSEL', cards }]);
+        expect(out.buttons).toHaveLength(10);
+        expect(out.cards).toHaveLength(10);
+    });
+
+    it('passes flow fields through only when they are strings of at most 128 characters', () => {
+        const flow = (extra: object) => derive([{ type: 'BUTTONS', buttons: [{ type: 'FLOW', ...extra }] }]).buttons[0]!;
+        expect(flow({ flow_id: '99', flow_action: 'navigate', navigate_screen: 'HOME' })).toMatchObject({ flow_id: '99', flow_action: 'navigate', navigate_screen: 'HOME' });
+        const out = flow({ flow_id: { a: 1 }, flow_action: 'x'.repeat(129), navigate_screen: 5 });
+        expect(out).not.toHaveProperty('flow_id');
+        expect(out).not.toHaveProperty('flow_action');
+        expect(out).not.toHaveProperty('navigate_screen');
+        expect(flow({ flow_id: 'y'.repeat(128) })).toHaveProperty('flow_id');
+    });
+
+    it('counts an OTP button as one parameter, like COPY_CODE', () => {
+        expect(derive([{ type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE' }] }]).buttons[0]).toMatchObject({ type: 'OTP', count: 1, names: ['1'] });
+    });
+
+    it('compares the header format case-insensitively', () => {
+        expect(derive([{ type: 'HEADER', format: 'text', text: 'Hi {{1}}' }]).header).toMatchObject({ format: 'numbered', count: 1 });
+        expect(derive([{ type: 'HEADER', format: 'image' }]).header).toMatchObject({ media: 'IMAGE', count: 0 });
+    });
+
+    it.each([
+        ['mixed numbered and named', '{{1}} {{name}}'],
+        ['a gap', '{{1}} {{3}}'],
+        ['no {{1}}', '{{2}}'],
+        ['a zero', '{{0}} {{1}}'],
+    ])('reports %s as invalid', (_label, text) => {
+        expect(derive([body(text)]).body).toMatchObject({ format: 'invalid' });
+    });
+
+    it('still reports a clean numbered body, sorted, and a clean named body', () => {
+        expect(derive([body('{{2}} {{1}}')]).body).toMatchObject({ format: 'numbered', names: ['1', '2'] });
+        expect(derive([body('{{b}} {{a}}')]).body).toMatchObject({ format: 'named', names: ['b', 'a'] });
+    });
+
+    it('reports an invalid URL button', () => {
+        expect(derive([{ type: 'BUTTONS', buttons: [{ type: 'URL', url: 'https://x.test/{{1}}/{{3}}' }] }]).buttons[0]).toMatchObject({ format: 'invalid' });
+    });
+});
+
+describe('base URL', () => {
+    const build = (baseUrl: string) => () => new AutomiQClient({ apiKey: KEY, baseUrl });
+
+    it.each(['https://gw.test/api', 'http://localhost:3000/api', 'http://127.0.0.1:8080', 'http://[::1]:8080/x', 'https://localhost'])('accepts %s', (url) => {
+        expect(build(url)).not.toThrow();
+    });
+
+    it.each(['http://gw.test/api', 'http://localhost.evil.test', 'ftp://localhost', 'gw.test', '', 'http://127.0.0.1.evil.test'])('refuses %s', (url) => {
+        expect(build(url)).toThrow(AutomiQError);
+    });
+
+    it('checks AUTOMIQ_BASE_URL too', () => {
+        const old = process.env.AUTOMIQ_BASE_URL;
+        process.env.AUTOMIQ_BASE_URL = 'http://gw.test';
+        try {
+            expect(() => new AutomiQClient({ apiKey: KEY })).toThrow(AutomiQError);
+        } finally {
+            if (old === undefined) delete process.env.AUTOMIQ_BASE_URL;
+            else process.env.AUTOMIQ_BASE_URL = old;
+        }
+    });
+
+    it('does not put the key in the error', () => {
+        try {
+            build('http://gw.test')();
+        } catch (error) {
+            expect(JSON.stringify(error) + (error as Error).message).not.toContain(KEY);
+        }
+    });
+});
+
+describe('response size cap', () => {
+    const big = (headers: Record<string, string> = {}) =>
+        new Response('x'.repeat(5 * 1024 * 1024 + 1), { status: 200, headers });
+
+    it('refuses a body over 5 MB', async () => {
+        const { client } = make(() => big());
+        await expect(client.getAccount()).rejects.toMatchObject({ code: 'response_too_large' });
+    });
+
+    it('refuses on content-length without reading the body', async () => {
+        const { client } = make(() => new Response('{}', { status: 200, headers: { 'content-length': String(6 * 1024 * 1024) } }));
+        await expect(client.getAccount()).rejects.toMatchObject({ code: 'response_too_large' });
+    });
+
+    it('still reads a normal body, and does not retry a send that got a huge answer', async () => {
+        const { client } = make(() => json({ ok: true }));
+        expect(await client.getAccount()).toEqual({ ok: true });
+        const sender = make(() => big());
+        await expect(sender.client.sendText({ numberId: '200000000000001', to: '358401234567', body: 'hi' })).rejects.toMatchObject({
+            code: 'response_too_large',
+            message: expect.stringContaining('Do not send it again'),
+        });
+        expect(sender.fetchMock).toHaveBeenCalledTimes(1);
     });
 });

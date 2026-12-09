@@ -32,7 +32,9 @@ export interface Template {
 
 /** A template as listTemplates returns it: the gateway fields, unchanged, plus the derived parameters. */
 export interface ListedTemplate extends Template {
-    parameters: TemplateParameters;
+    /** null, with parameters_error, when this template's components could not be read. */
+    parameters: TemplateParameters | null;
+    parameters_error?: 'unreadable';
 }
 
 export interface ListedButton {
@@ -67,7 +69,8 @@ export interface ListedComponent {
 
 /** Variables in one part of a template. names are "1", "2" for numbered or "first_name" for named. */
 export interface ParameterSlot {
-    format: 'numbered' | 'named' | 'none';
+    /** invalid: numbered and named mixed, or numbered with a gap. Do not send; ask the user. */
+    format: 'numbered' | 'named' | 'invalid' | 'none';
     count: number;
     names: string[];
     /** Example values in the same order as names; an empty string when the gateway gave none. */
@@ -77,6 +80,8 @@ export interface ParameterSlot {
 export interface ButtonParameters {
     index: number;
     type: string;
+    /** Only set to invalid, when a URL has mixed or gapped placeholders. */
+    format?: 'invalid';
     count: number;
     names: string[];
     examples: string[];
