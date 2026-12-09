@@ -158,7 +158,8 @@ export interface ListDeliveriesOptions {
 }
 
 export interface SendTemplateInput {
-    numberId: string;
+    /** Optional when the account has exactly one number. */
+    numberId?: string;
     /** Recipient in international format, digits only, no plus. */
     to: string;
     template: string;
@@ -168,7 +169,8 @@ export interface SendTemplateInput {
 }
 
 export interface SendTextInput {
-    numberId: string;
+    /** Optional when the account has exactly one number. */
+    numberId?: string;
     to: string;
     body: string;
 }

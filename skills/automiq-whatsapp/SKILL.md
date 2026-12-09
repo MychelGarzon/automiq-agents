@@ -39,7 +39,7 @@ Output is JSON. Exit code 0 is ok, 1 is a gateway refusal or failure, 2 is a usa
 ## MCP setup
 
 ```
-claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.6
+claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.7
 claude mcp add --transport http automiq https://www.automiq.fi/mcp --header "Authorization: Bearer $AUTOMIQ_API_KEY"
 codex mcp add automiq --url https://www.automiq.fi/mcp --bearer-token-env-var AUTOMIQ_API_KEY
 ```

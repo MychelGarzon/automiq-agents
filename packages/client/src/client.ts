@@ -63,6 +63,8 @@ export class AutomiQClient {
     readonly #baseUrl: string;
     readonly #fetch: typeof fetch;
     readonly #timeoutMs: number;
+    /** The account's only number, once a lookup has found it. A failed lookup is never stored. */
+    #onlyNumber: NumberSummary | undefined;
 
     constructor(options: ClientOptions) {
         const apiKey = options.apiKey?.trim();
@@ -83,13 +85,52 @@ export class AutomiQClient {
         return answer.data;
     }
 
-    getNumber(numberId: string): Promise<NumberDetails> {
-        assertId(numberId);
-        return this.#get(`/numbers/${numberId}`);
+    /**
+     * The number to use for a call. A given id is used as it is, with no lookup. Without one, the
+     * account's numbers are listed: exactly one is used and remembered for this client; none or
+     * several is an error, and a number is never picked for the caller.
+     */
+    resolveNumber(numberId?: string): Promise<{ phone_number_id: string; display_phone_number?: string }> {
+        // A bad id throws at once, before any request.
+        if (numberId !== undefined) {
+            assertId(numberId);
+            return Promise.resolve({ phone_number_id: numberId });
+        }
+        return this.#lookupOnlyNumber();
     }
 
-    async listTemplates(numberId: string): Promise<{ data: ListedTemplate[]; truncated: boolean }> {
-        assertId(numberId);
+    async #lookupOnlyNumber(): Promise<NumberSummary> {
+        if (this.#onlyNumber) return this.#onlyNumber;
+
+        let numbers: NumberSummary[];
+        try {
+            numbers = await this.listNumbers();
+        } catch (error) {
+            if (error instanceof AutomiQError && error.status === 403) {
+                throw new AutomiQError(0, 'number_lookup_forbidden', 'This key cannot list the account\'s numbers. Ask the user for the phone_number_id and pass it as number_id.');
+            }
+            throw error;
+        }
+        if (!Array.isArray(numbers) || numbers.length === 0) {
+            throw new AutomiQError(0, 'no_number', 'The account has no WhatsApp number connected.');
+        }
+        if (numbers.length > 1) {
+            const list = numbers.map((n) => `${n.phone_number_id} (${n.display_phone_number})`).join(', ');
+            throw new AutomiQError(0, 'multiple_numbers', `The account has ${numbers.length} WhatsApp numbers: ${list}. Pass number_id, the phone_number_id of the one to use.`);
+        }
+        this.#onlyNumber = numbers[0]!;
+        return this.#onlyNumber;
+    }
+
+    getNumber(numberId?: string): Promise<NumberDetails> {
+        return this.resolveNumber(numberId).then((n) => this.#get<NumberDetails>(`/numbers/${n.phone_number_id}`));
+    }
+
+    listTemplates(numberId?: string): Promise<{ data: ListedTemplate[]; truncated: boolean }> {
+        return this.resolveNumber(numberId).then((n) => this.#listTemplates(n.phone_number_id));
+    }
+
+    async #listTemplates(numberId: string): Promise<{ data: ListedTemplate[]; truncated: boolean }> {
         const answer = await this.#get<{ data: Template[]; truncated: boolean }>('/templates', { query: { number_id: numberId } });
         // Not the shape this client knows: hand it back as it came rather than guess.
         if (!Array.isArray(answer?.data)) return answer as unknown as { data: ListedTemplate[]; truncated: boolean };
@@ -122,11 +163,15 @@ export class AutomiQClient {
 
     /** Sends an approved template. This sends a real WhatsApp message. */
     sendTemplate(input: SendTemplateInput): Promise<SendResult> {
-        assertId(input.numberId);
+        if (input.numberId !== undefined) assertId(input.numberId);
         assertPhone(input.to);
         if (!input.template?.trim()) throw invalid('Template name is required.');
         if (!input.language?.trim()) throw invalid('Template language is required.');
-        return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${input.numberId}/messages`, {
+        return this.resolveNumber(input.numberId).then((n) => this.#sendTemplate(input, n.phone_number_id));
+    }
+
+    #sendTemplate(input: SendTemplateInput, numberId: string): Promise<SendResult> {
+        return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${numberId}/messages`, {
             sendsMessage: true,
             body: {
                 messaging_product: 'whatsapp',
@@ -143,11 +188,15 @@ export class AutomiQClient {
 
     /** Sends a free text message. This sends a real WhatsApp message, and only works inside the 24 hour window. */
     sendText(input: SendTextInput): Promise<SendResult> {
-        assertId(input.numberId);
+        if (input.numberId !== undefined) assertId(input.numberId);
         assertPhone(input.to);
         if (!input.body?.trim()) throw invalid('Message body is required.');
         if (input.body.length > 4096) throw invalid('Message body is longer than 4096 characters.');
-        return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${input.numberId}/messages`, {
+        return this.resolveNumber(input.numberId).then((n) => this.#sendText(input, n.phone_number_id));
+    }
+
+    #sendText(input: SendTextInput, numberId: string): Promise<SendResult> {
+        return this.#send('POST', `/whatsapp/${GRAPH_VERSION}/${numberId}/messages`, {
             sendsMessage: true,
             body: { messaging_product: 'whatsapp', to: input.to, type: 'text', text: { body: input.body } },
         });

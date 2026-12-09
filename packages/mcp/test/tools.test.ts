@@ -284,3 +284,88 @@ describe('calls', () => {
         expect(result.isError).toBeFalsy();
     });
 });
+
+describe('optional number_id', () => {
+    const ONE = { data: [{ phone_number_id: NUMBER, waba_id: '300000000000001', display_phone_number: '+358 40 123 4567' }] };
+    const TWO = {
+        data: [
+            { phone_number_id: NUMBER, waba_id: '300000000000001', display_phone_number: '+358 40 123 4567' },
+            { phone_number_id: '200000000000002', waba_id: '300000000000001', display_phone_number: '+358 40 765 4321' },
+        ],
+    };
+    const gateway = (numbers: unknown, numbersStatus = 200) => (url: URL) => {
+        if (url.pathname.endsWith('/numbers')) return json(numbers, numbersStatus);
+        if (url.pathname.endsWith('/templates')) return json({ data: [], truncated: false });
+        return json({ messages: [{ id: 'wamid.1' }] });
+    };
+    const lookups = (fetchMock: ReturnType<typeof vi.fn>) =>
+        fetchMock.mock.calls.filter((c) => new URL(String(c[0])).pathname.endsWith('/numbers')).length;
+
+    it('uses the only number and looks it up once for two calls', async () => {
+        const { client, fetchMock } = await connect(gateway(ONE));
+        for (let i = 0; i < 2; i++) {
+            const out = JSON.parse(textOf(await client.callTool({ name: 'list_templates', arguments: {} })));
+            expect(out.number.phone_number_id).toBe(NUMBER);
+        }
+        const used = fetchMock.mock.calls.map((c) => new URL(String(c[0]))).filter((u) => u.pathname.endsWith('/templates'));
+        expect(used.map((u) => u.searchParams.get('number_id'))).toEqual([NUMBER, NUMBER]);
+        expect(lookups(fetchMock)).toBe(1);
+    });
+
+    it('says when the account has no number', async () => {
+        const { client } = await connect(gateway({ data: [] }));
+        const result = await client.callTool({ name: 'list_templates', arguments: {} });
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toBe('Error no_number: The account has no WhatsApp number connected.');
+    });
+
+    it('lists the numbers when there are several, and does not cache the failure', async () => {
+        const { client, fetchMock } = await connect(gateway(TWO));
+        const expected =
+            'Error multiple_numbers: The account has 2 WhatsApp numbers: 200000000000001 (+358 40 123 4567), 200000000000002 (+358 40 765 4321). Pass number_id, the phone_number_id of the one to use.';
+        for (let i = 0; i < 2; i++) {
+            const result = await client.callTool({ name: 'list_templates', arguments: {} });
+            expect(result.isError).toBe(true);
+            expect(textOf(result)).toBe(expected);
+        }
+        expect(lookups(fetchMock)).toBe(2);
+    });
+
+    it('skips the lookup when number_id is given', async () => {
+        const { client, fetchMock } = await connect(gateway(TWO));
+        const out = JSON.parse(textOf(await client.callTool({ name: 'list_templates', arguments: { number_id: '200000000000002' } })));
+        expect(out.number.phone_number_id).toBe('200000000000002');
+        expect(lookups(fetchMock)).toBe(0);
+    });
+
+    it('asks for number_id when the key cannot list numbers, without retrying', async () => {
+        const { client, fetchMock } = await connect(gateway({ error: { message: 'Forbidden' } }, 403));
+        const result = await client.callTool({ name: 'list_templates', arguments: {} });
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toBe(
+            "Error number_lookup_forbidden: This key cannot list the account's numbers. Ask the user for the phone_number_id and pass it as number_id.",
+        );
+        expect(lookups(fetchMock)).toBe(1);
+    });
+
+    it('names the resolved sending number in the send_template result and descriptions', async () => {
+        const { client, fetchMock } = await connect(gateway(ONE));
+        const out = JSON.parse(
+            textOf(await client.callTool({ name: 'send_template', arguments: { to: '358401234567', template: 'hello', language: 'en' } })),
+        );
+        expect(out.sent_from).toEqual({ phone_number_id: NUMBER, waba_id: '300000000000001', display_phone_number: '+358 40 123 4567' });
+        const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit).method === 'POST')!;
+        expect(new URL(String(post[0])).pathname).toContain(`/${NUMBER}/messages`);
+
+        const { tools } = await client.listTools();
+        const send = tools.find((t) => t.name === 'send_template')!;
+        expect(send.description).toContain('Also show the number it will send from.');
+        expect(send.description).toContain('needed only when the account has several numbers');
+        expect(client.getInstructions()).toContain('Also show the number it will send from.');
+        expect(client.getInstructions()).toContain('needed only when the account has several numbers');
+        for (const name of ['list_templates', 'send_template', 'send_text', 'get_number']) {
+            const schema = tools.find((t) => t.name === name)!.inputSchema as { required?: string[] };
+            expect(schema.required ?? []).not.toContain('number_id');
+        }
+    });
+});
