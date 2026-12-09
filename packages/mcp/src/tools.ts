@@ -169,7 +169,7 @@ export function registerTools(server: McpServer, source: ClientSource): void {
         {
             title: 'Send a webhook test ping',
             description:
-                'Sends one signed test ping to the account\'s own webhook URL and reports whether it answered. It sends no WhatsApp message to anyone. Limited to 5 per 10 minutes. Needs a key that is allowed to send; a read-only key is refused.',
+                'Sends one signed test ping to the account\'s own webhook URL and reports whether it answered. It sends no WhatsApp message to anyone. Limited to 5 per 10 minutes. Needs a full access key; a read-only key and a send key are both refused.',
             inputSchema: {},
             annotations: PING,
         },

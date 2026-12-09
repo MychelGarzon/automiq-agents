@@ -69,9 +69,14 @@ Acting tools (the key must be allowed to send):
 
 | Tool | Use it to |
 |---|---|
-| `webhook_test` | Send a test ping to your own webhook. No WhatsApp message is sent. |
 | `send_template` | Send an approved template to a recipient. |
 | `send_text` | Send free text. Only inside WhatsApp's 24 hour window, and only if the key allows it. |
+
+Needs a full access key (a read-only key and a send key are both refused):
+
+| Tool | Use it to |
+|---|---|
+| `webhook_test` | Send a test ping to your own webhook. No WhatsApp message is sent. |
 
 The gateway keeps no message bodies, so there is no tool that reads customer messages. An agent cannot be steered by what a customer wrote.
 
