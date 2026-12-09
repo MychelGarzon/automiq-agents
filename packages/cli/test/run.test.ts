@@ -37,7 +37,6 @@ describe('exit codes', () => {
     it('returns 2 for usage errors', async () => {
         const h = harness();
         expect(await h.exec(['bogus'])).toBe(2);
-        expect(await h.exec(['templates'])).toBe(2);
         expect(await h.exec(['send-text', '--number', '200000000000001', '--to', '358401234567'])).toBe(2);
         expect(await h.exec(['deliveries', '--status', 'maybe'])).toBe(2);
         expect(await h.exec(['--nonsense'])).toBe(2);
@@ -100,5 +99,62 @@ describe('commands', () => {
         const h = harness(() => json({ error: { message: `bad ${KEY}`, code: 401 } }, 401));
         await h.exec(['account']);
         expect(h.err.join('') + h.out.join('')).not.toContain(KEY);
+    });
+});
+
+describe('--number', () => {
+    const ONE = { phone_number_id: '200000000000001', display_phone_number: '+358 40 1234567' };
+    const TWO = { phone_number_id: '200000000000002', display_phone_number: '+358 40 7654321' };
+    const urls = (h: ReturnType<typeof harness>) => h.fetchMock.mock.calls.map((c) => new URL(String(c[0])).pathname);
+
+    it('uses the only number when --number is left out', async () => {
+        const h = harness((url) => (url.pathname.endsWith('/numbers') ? json({ data: [ONE] }) : json({ data: [] })));
+        expect(await h.exec(['templates'])).toBe(0);
+        expect(h.fetchMock.mock.calls.map((c) => String(c[0])).some((u) => u.includes('number_id=200000000000001'))).toBe(true);
+    });
+
+    it('fails with no_number and exit 1 when the account has none', async () => {
+        const h = harness(() => json({ data: [] }));
+        expect(await h.exec(['number'])).toBe(1);
+        expect(JSON.parse(h.err.join('')).error).toMatchObject({ code: 'no_number' });
+    });
+
+    it('lists the numbers when there are several', async () => {
+        const h = harness(() => json({ data: [ONE, TWO] }));
+        expect(await h.exec(['templates'])).toBe(1);
+        expect(JSON.parse(h.err.join('')).error).toMatchObject({
+            code: 'multiple_numbers',
+            message: 'The account has 2 WhatsApp numbers: 200000000000001 (+358 40 1234567), 200000000000002 (+358 40 7654321). Pass number_id, the phone_number_id of the one to use.',
+        });
+    });
+
+    it('skips the lookup when --number is given', async () => {
+        const h = harness(() => json({ data: [] }));
+        expect(await h.exec(['templates', '--number', '200000000000002'])).toBe(0);
+        expect(urls(h).some((p) => p.endsWith('/numbers'))).toBe(false);
+    });
+
+    it('reports number_lookup_forbidden on a 403 from the lookup', async () => {
+        const h = harness(() => json({ error: { message: 'Forbidden', code: 403 } }, 403));
+        expect(await h.exec(['number'])).toBe(1);
+        expect(JSON.parse(h.err.join('')).error).toMatchObject({ code: 'number_lookup_forbidden' });
+    });
+
+    it('does not send when the number cannot be resolved', async () => {
+        const h = harness(() => json({ data: [ONE, TWO] }));
+        expect(await h.exec(['send-text', '--to', '358401234567', '--body', 'hi'])).toBe(1);
+        expect(urls(h).some((p) => p.includes('/messages'))).toBe(false);
+    });
+
+    it('puts sent_from in a send output, from the lookup or the given number', async () => {
+        const handler = (url: URL) => (url.pathname.endsWith('/numbers') ? json({ data: [ONE] }) : json({ messages: [{ id: 'wamid.1' }] }));
+        const h = harness(handler);
+        expect(await h.exec(['send-text', '--to', '358401234567', '--body', 'hi'])).toBe(0);
+        expect(JSON.parse(h.out.join('')).sent_from).toEqual(ONE);
+        expect(urls(h).some((p) => p.includes('/200000000000001/messages'))).toBe(true);
+
+        const h2 = harness(handler);
+        expect(await h2.exec(['send-template', '--number', '200000000000002', '--to', '358401234567', '--template', 't', '--language', 'en'])).toBe(0);
+        expect(JSON.parse(h2.out.join('')).sent_from).toEqual({ phone_number_id: '200000000000002' });
     });
 });

@@ -22,18 +22,21 @@ Set AUTOMIQ_API_KEY in the environment. The key is never taken from an argument.
 Read commands
   account                              Account summary and usage
   numbers                              List WhatsApp numbers
-  number --number <id>                 One number: status, quality, limit tier
-  templates --number <id>              List message templates, with a parameters field (variables per header, body, button and carousel card)
+  number [--number <id>]               One number: status, quality, limit tier
+  templates [--number <id>]            List message templates, with a parameters field (variables per header, body, button and carousel card)
   deliveries [--status failed] [--number <id>] [--limit n] [--before <cursor>]
   delivery <id>                        One webhook delivery
   webhook status                       Whether a webhook is set up
 
 Commands that act
   webhook test                         Send a test ping to your own webhook
-  send-template --number <id> --to <phone> --template <name> --language <code> [--components <json>]
-  send-text --number <id> --to <phone> --body <text>
+  send-template [--number <id>] --to <phone> --template <name> --language <code> [--components <json>]
+  send-text [--number <id>] --to <phone> --body <text>
 
 Options
+  --number <id>                        Optional when the account has exactly one number, which is then used (send commands
+                                       print it as sent_from). With none or several numbers it is an error. A given
+                                       --number skips the lookup.
   --pretty                             Indented JSON
   --help                               This text
 
@@ -120,9 +123,9 @@ async function dispatch(
         case 'numbers':
             return client.listNumbers();
         case 'number':
-            return client.getNumber(need(str('number'), 'number'));
+            return client.getNumber(str('number'));
         case 'templates':
-            return client.listTemplates(need(str('number'), 'number'));
+            return client.listTemplates(str('number'));
         case 'deliveries': {
             const status = str('status');
             if (status && !['delivered', 'failed', 'skipped'].includes(status)) {
@@ -155,20 +158,20 @@ async function dispatch(
                 }
                 if (!Array.isArray(components)) throw new UsageError('--components must be a JSON array.');
             }
-            return client.sendTemplate({
-                numberId: need(str('number'), 'number'),
-                to: need(str('to'), 'to'),
-                template: need(str('template'), 'template'),
-                language: need(str('language'), 'language'),
-                components,
-            });
+            const to = need(str('to'), 'to');
+            const template = need(str('template'), 'template');
+            const language = need(str('language'), 'language');
+            const number = await client.resolveNumber(str('number'));
+            const result = await client.sendTemplate({ numberId: number.phone_number_id, to, template, language, components });
+            return { ...result, sent_from: number };
         }
-        case 'send-text':
-            return client.sendText({
-                numberId: need(str('number'), 'number'),
-                to: need(str('to'), 'to'),
-                body: need(str('body'), 'body'),
-            });
+        case 'send-text': {
+            const to = need(str('to'), 'to');
+            const body = need(str('body'), 'body');
+            const number = await client.resolveNumber(str('number'));
+            const result = await client.sendText({ numberId: number.phone_number_id, to, body });
+            return { ...result, sent_from: number };
+        }
         default:
             throw new UsageError(`Unknown command "${command}". Run automiq --help.`);
     }
