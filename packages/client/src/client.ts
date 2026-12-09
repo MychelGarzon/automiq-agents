@@ -19,7 +19,11 @@ import type {
 export const DEFAULT_BASE_URL = 'https://www.automiq.fi/api/gateway';
 const GRAPH_VERSION = 'v26.0';
 const DEFAULT_TIMEOUT_MS = 10_000;
-const KEY_PATTERN = /amq_live_[A-Za-z0-9_-]+/g;
+const KEY_PATTERN = /amq_[A-Za-z0-9]+_[A-Za-z0-9_-]+/g;
+
+/** Largest gateway answer that is read. Anything bigger is refused rather than held in memory. */
+export const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const PHONE_PATTERN = /^[1-9]\d{6,14}$/;
 const ID_PATTERN = /^[1-9]\d{4,30}$/;
@@ -51,7 +55,7 @@ interface RequestOptions {
 
 /** Removes anything that looks like an AutomiQ key from text that may reach a log or an agent. */
 export function redactKey(text: string): string {
-    return text.replace(KEY_PATTERN, 'amq_live_[redacted]');
+    return text.replace(KEY_PATTERN, (key) => `${key.slice(0, key.indexOf('_', 4) + 1)}[redacted]`);
 }
 
 export class AutomiQClient {
@@ -64,7 +68,7 @@ export class AutomiQClient {
         const apiKey = options.apiKey?.trim();
         if (!apiKey) throw new AutomiQError(0, 'missing_api_key', 'No API key. Set AUTOMIQ_API_KEY.');
         this.#apiKey = apiKey;
-        this.#baseUrl = (options.baseUrl ?? process.env.AUTOMIQ_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+        this.#baseUrl = checkedBaseUrl(options.baseUrl ?? process.env.AUTOMIQ_BASE_URL ?? DEFAULT_BASE_URL);
         this.#fetch = options.fetch ?? fetch;
         this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     }
@@ -87,8 +91,11 @@ export class AutomiQClient {
     async listTemplates(numberId: string): Promise<{ data: ListedTemplate[]; truncated: boolean }> {
         assertId(numberId);
         const answer = await this.#get<{ data: Template[]; truncated: boolean }>('/templates', { query: { number_id: numberId } });
+        // Not the shape this client knows: hand it back as it came rather than guess.
+        if (!Array.isArray(answer?.data)) return answer as unknown as { data: ListedTemplate[]; truncated: boolean };
         // Every field the gateway sent stays as it was; parameters is added next to them.
-        return { ...answer, data: answer.data.map((t) => ({ ...t, parameters: deriveParameters(t.components) })) };
+        // One unreadable template must not hide the others.
+        return { ...answer, data: answer.data.map(withParameters) };
     }
 
     listDeliveries(options: ListDeliveriesOptions = {}): Promise<DeliveryPage> {
@@ -182,8 +189,18 @@ export class AutomiQClient {
                 redirect: 'error',
             });
             // The timeout also covers the body, so reading it belongs in the same try.
-            text = await response.text();
+            text = await readCapped(response);
         } catch (error) {
+            if (error instanceof RangeError && error.message === 'too_large') {
+                // The answer may include a sent message's result, so a send is still reported as uncertain.
+                throw new AutomiQError(
+                    0,
+                    'response_too_large',
+                    options.sendsMessage
+                        ? `The gateway answer was too large to read. The message may still have been sent. ${SEND_UNCERTAIN}`
+                        : 'The gateway answer was too large to read.',
+                );
+            }
             const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
             throw new AutomiQError(
                 0,
@@ -206,6 +223,51 @@ export class AutomiQClient {
             }
         }
         throw toError(response, text);
+    }
+}
+
+/** The API key travels in every request, so the base URL must be https unless it is this machine. */
+function checkedBaseUrl(value: string): string {
+    let url: URL;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new AutomiQError(0, 'invalid_base_url', 'The base URL is not a valid URL.');
+    }
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname))) {
+        throw new AutomiQError(0, 'invalid_base_url', 'The base URL must use https, unless the host is localhost, 127.0.0.1 or [::1].');
+    }
+    return value.replace(/\/+$/, '');
+}
+
+async function readCapped(response: Response): Promise<string> {
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new RangeError('too_large');
+    }
+    if (!response.body) return '';
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_RESPONSE_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            throw new RangeError('too_large');
+        }
+        chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+}
+
+function withParameters(template: Template): ListedTemplate {
+    try {
+        return { ...template, parameters: deriveParameters(template.components) };
+    } catch {
+        return { ...template, parameters: null, parameters_error: 'unreadable' };
     }
 }
 
