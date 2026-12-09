@@ -60,7 +60,7 @@ Read only:
 | `get_account` | See the account, usage and latest webhook delivery. Start here. |
 | `list_numbers` | List the WhatsApp numbers and their `phone_number_id`. |
 | `get_number` | Check a number's quality rating and messaging limit tier. |
-| `list_templates` | List message templates and their approval status. |
+| `list_templates` | List message templates, their approval status and a `parameters` field: how many variables the header, the body, each button and each carousel card needs. |
 | `list_deliveries` | Find failed or skipped webhook deliveries. |
 | `get_delivery` | Read one delivery. |
 | `webhook_status` | Check whether a webhook is set up. |
@@ -77,6 +77,8 @@ Needs a full access key (a read-only key and a send key are both refused):
 | Tool | Use it to |
 |---|---|
 | `webhook_test` | Send a test ping to your own webhook. No WhatsApp message is sent. |
+
+Call `list_templates` before `send_template` and match the template's `parameters` field. It handles numbered (`{{1}}`) and named (`{{first_name}}`) placeholders, a URL button with a variable, a copy code button, Flow buttons (`flow_id`, `flow_action`, `navigate_screen`) and carousel cards, which are reported one by one. A header or body the template does not have is `null`.
 
 The gateway keeps no message bodies, so there is no tool that reads customer messages. An agent cannot be steered by what a customer wrote.
 

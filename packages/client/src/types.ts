@@ -26,6 +26,78 @@ export interface Template {
     language: string;
     status: string;
     category: string;
+    /** Trimmed components as the gateway lists them. Absent on older gateways. */
+    components?: ListedComponent[];
+}
+
+/** A template as listTemplates returns it: the gateway fields, unchanged, plus the derived parameters. */
+export interface ListedTemplate extends Template {
+    parameters: TemplateParameters;
+}
+
+export interface ListedButton {
+    type: string;
+    text?: string;
+    url?: string;
+    phone_number?: string;
+    /** A string for COPY_CODE, a list for URL buttons. */
+    example?: string | string[];
+    flow_id?: string;
+    flow_action?: string;
+    navigate_screen?: string;
+}
+
+export interface ListedComponentExample {
+    header_text?: string[];
+    header_text_named_params?: { param_name: string; example: string }[];
+    body_text?: string[][];
+    body_text_named_params?: { param_name: string; example: string }[];
+    header_handle?: string[];
+}
+
+export interface ListedComponent {
+    type: string;
+    format?: string;
+    text?: string;
+    example?: ListedComponentExample;
+    buttons?: ListedButton[];
+    /** Carousel cards, up to 10, each with its own header, body and buttons. */
+    cards?: { components: ListedComponent[] }[];
+}
+
+/** Variables in one part of a template. names are "1", "2" for numbered or "first_name" for named. */
+export interface ParameterSlot {
+    format: 'numbered' | 'named' | 'none';
+    count: number;
+    names: string[];
+    /** Example values in the same order as names; an empty string when the gateway gave none. */
+    examples: string[];
+}
+
+export interface ButtonParameters {
+    index: number;
+    type: string;
+    count: number;
+    names: string[];
+    examples: string[];
+    flow_id?: string;
+    flow_action?: string;
+    navigate_screen?: string;
+}
+
+export interface CardParameters {
+    index: number;
+    header: (ParameterSlot & { media?: string }) | null;
+    body: ParameterSlot | null;
+    buttons: ButtonParameters[];
+}
+
+/** header and body are null when the template has no such component. */
+export interface TemplateParameters {
+    header: (ParameterSlot & { media?: string }) | null;
+    body: ParameterSlot | null;
+    buttons: ButtonParameters[];
+    cards: CardParameters[];
 }
 
 export interface Delivery {

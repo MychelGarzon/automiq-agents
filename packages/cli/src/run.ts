@@ -23,7 +23,7 @@ Read commands
   account                              Account summary and usage
   numbers                              List WhatsApp numbers
   number --number <id>                 One number: status, quality, limit tier
-  templates --number <id>              List message templates
+  templates --number <id>              List message templates, with a parameters field (variables per header, body, button and carousel card)
   deliveries [--status failed] [--number <id>] [--limit n] [--before <cursor>]
   delivery <id>                        One webhook delivery
   webhook status                       Whether a webhook is set up

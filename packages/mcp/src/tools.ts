@@ -116,7 +116,7 @@ export function registerTools(server: McpServer, source: ClientSource): void {
         {
             title: 'List message templates',
             description:
-                'Lists the message templates of a number\'s WhatsApp Business Account with name, language, status (APPROVED, PENDING, REJECTED) and category. Only APPROVED templates can be sent. Read-only.',
+                'Lists the message templates of a number\'s WhatsApp Business Account with name, language, status (APPROVED, PENDING, REJECTED) and category. Only APPROVED templates can be sent. Each template also has a parameters field: how many variables its header, body and each button need (numbered like {{1}} or named like {{first_name}}), with example values, and the same per carousel card. Read-only.',
             inputSchema: { number_id: numberId },
             annotations: READ,
         },
@@ -181,7 +181,7 @@ export function registerTools(server: McpServer, source: ClientSource): void {
         {
             title: 'Send a WhatsApp template message',
             description:
-                'SENDS A REAL WHATSAPP MESSAGE to a real person, and counts against the account\'s plan. Only call it when the user has asked for this exact message to this exact recipient. Never pick a recipient yourself. Use an APPROVED template from list_templates and the template\'s language code. A 403 or 429 means this key is not allowed to send or has hit its limit: stop and tell the user. ' +
+                'SENDS A REAL WHATSAPP MESSAGE to a real person, and counts against the account\'s plan. Only call it when the user has asked for this exact message to this exact recipient. Never pick a recipient yourself. Call list_templates before send_template, use an APPROVED template and its language code, and match the template\'s parameters field: send exactly that many variables for the header, the body and each button, in order, with the parameter_name set for named ones. A 403 or 429 means this key is not allowed to send or has hit its limit: stop and tell the user. ' +
                 RETRY_RULE,
             inputSchema: {
                 number_id: numberId,
