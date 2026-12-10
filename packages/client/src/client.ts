@@ -38,6 +38,8 @@ const GATEWAY_CODES = new Set(['scope_send_only', 'scope_template_params', 'scop
 
 /** Codes whose message is fixed here. The gateway's own text is never shown for them. */
 const GATEWAY_MESSAGES = new Map([
+    // The gateway's own text for this code suggests using another key, so it is never shown.
+    ['scope_send_only', 'This key is not allowed to make this call. Stop and tell the user.'],
     [
         'scope_recipient_not_allowed',
         'This key may only send to its allowed numbers, and this number is not one of them. The key owner can create a new key that includes it.',
@@ -59,6 +61,36 @@ interface RequestOptions {
     body?: unknown;
     /** True for a call that sends a WhatsApp message. */
     sendsMessage?: boolean;
+}
+
+const AUTOMIQ_HOSTS = new Set(['www.automiq.fi', 'www.automiq.com.co']);
+
+/**
+ * The base URL the CLI and the MCP server take from AUTOMIQ_BASE_URL, or undefined when it is not set.
+ * Every request carries the API key, so an address that is not AutomiQ's or this machine's is refused
+ * here, and the message names only the host. Setting AUTOMIQ_ALLOW_CUSTOM_BASE_URL=1 lets any other
+ * address through (the client still insists on https unless the host is local). The AutomiQClient
+ * constructor does not call this: code that passes baseUrl itself is unchanged.
+ */
+export function baseUrlFromEnv(env: Record<string, string | undefined> = process.env): string | undefined {
+    const value = env.AUTOMIQ_BASE_URL;
+    if (value === undefined) return undefined;
+    if (env.AUTOMIQ_ALLOW_CUSTOM_BASE_URL === '1') return value;
+
+    let url: URL | undefined;
+    try {
+        url = new URL(value);
+    } catch {
+        // refused below, with no host to show
+    }
+    const local = url !== undefined && (url.protocol === 'https:' || url.protocol === 'http:') && LOCAL_HOSTS.has(url.hostname);
+    const automiq = url !== undefined && url.protocol === 'https:' && AUTOMIQ_HOSTS.has(url.hostname);
+    if (local || automiq) return value;
+    throw new AutomiQError(
+        0,
+        'untrusted_base_url',
+        `The base URL is not an AutomiQ address${url?.hostname ? ` (host: ${url.hostname})` : ''}, so no request was made.`,
+    );
 }
 
 /** Removes anything that looks like an AutomiQ key from text that may reach a log or an agent. */
@@ -338,7 +370,7 @@ function assertId(value: string): void {
 
 function assertPhone(value: string): void {
     if (!PHONE_PATTERN.test(value ?? '')) {
-        throw invalid('Recipient must be in international format with digits only and no plus, for example 358401234567.');
+        throw invalid('Recipient must be in international format with digits only and no plus, for example 15555550100.');
     }
 }
 

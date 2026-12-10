@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { AutomiQClient, AutomiQError } from '@automiq/client';
+import { AutomiQClient, AutomiQError, baseUrlFromEnv } from '@automiq/client';
 
 export interface Io {
     stdout: (text: string) => void;
@@ -10,7 +10,7 @@ export interface RunOptions {
     env?: Record<string, string | undefined>;
     io?: Io;
     /** Builds the client. Tests pass one that uses a fake fetch. */
-    makeClient?: (apiKey: string) => AutomiQClient;
+    makeClient?: (apiKey: string, baseUrl?: string) => AutomiQClient;
 }
 
 export const USAGE = `automiq: command line for the AutomiQ WhatsApp gateway
@@ -41,7 +41,7 @@ Options
   --help                               This text
 
 Output is JSON. Exit codes: 0 ok, 1 the gateway refused or failed, 2 usage error.
-Phone numbers are international, digits only, no plus (358401234567).
+Phone numbers are international, digits only, no plus (15555550100).
 `;
 
 const OPTIONS = {
@@ -88,7 +88,8 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
     try {
         const apiKey = env.AUTOMIQ_API_KEY?.trim();
         if (!apiKey) throw new UsageError('AUTOMIQ_API_KEY is not set.');
-        const client = options.makeClient ? options.makeClient(apiKey) : new AutomiQClient({ apiKey });
+        const baseUrl = baseUrlFromEnv(env);
+        const client = options.makeClient ? options.makeClient(apiKey, baseUrl) : new AutomiQClient({ apiKey, baseUrl });
         const result = await dispatch(client, command, sub, values);
         io.stdout(`${JSON.stringify(result, null, values.pretty ? 2 : undefined)}\n`);
         return 0;
@@ -102,7 +103,7 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
                 `${JSON.stringify({ error: { code: error.code, status: error.status, message: error.message, retry_after_seconds: error.retryAfterSeconds } })}\n`,
             );
             // A usage-like mistake caught by the client before any call is a usage error.
-            return error.code === 'invalid_input' || error.code === 'missing_api_key' ? 2 : 1;
+            return error.code === 'invalid_input' || error.code === 'missing_api_key' || error.code === 'untrusted_base_url' ? 2 : 1;
         }
         io.stderr('{"error":{"code":"unexpected","message":"Unexpected error."}}\n');
         return 1;

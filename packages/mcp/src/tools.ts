@@ -19,8 +19,8 @@ const optionalNumberId = numberId
 
 const phone = z
     .string()
-    .regex(/^[1-9]\d{6,14}$/, 'International format, digits only, no plus. Example: 358401234567.')
-    .describe('Recipient phone number in international format, digits only, no plus. Example: 358401234567.');
+    .regex(/^[1-9]\d{6,14}$/, 'International format, digits only, no plus. Example: 15555550100.')
+    .describe('Recipient phone number in international format, digits only, no plus. Example: 15555550100.');
 
 const MAX_PARAMETER_STRING = 1024;
 
@@ -39,9 +39,6 @@ const parameter = z
 
 const STOP_NOTE =
     'Stop and tell the user. Do not retry, do not look for another way to send, and do not try other keys or numbers.';
-
-// Replaces the gateway's own text, which suggests using another key.
-const SEND_ONLY_MESSAGE = 'This key is not allowed to make this call. Stop and tell the user.';
 
 const CAP_UNAVAILABLE_NOTE = 'Stop and tell the user to try again later. Do not retry in a loop.';
 
@@ -63,12 +60,9 @@ export function failure(error: unknown): ToolResult {
             error.retryAfterSeconds && error.code !== 'key_daily_cap_unavailable'
                 ? ` Retry after ${error.retryAfterSeconds} seconds at the earliest.`
                 : '';
-        let message = error.message;
-        if (error.code === 'scope_send_only') {
-            message = SEND_ONLY_MESSAGE;
-            note = '';
-        }
-        message = message.replace(/\.+$/, '');
+        // The client's fixed message for this code already says to stop.
+        if (error.code === 'scope_send_only') note = '';
+        const message = error.message.replace(/\.+$/, '');
         const text = `Error ${error.code}${error.status ? ` (HTTP ${error.status})` : ''}: ${message}.${wait}${note ? ` ${note}` : ''}`;
         return { content: [{ type: 'text', text }], isError: true };
     }

@@ -1,15 +1,16 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { AutomiQClient } from '@automiq/client';
+import { startupFromEnv } from './env.js';
 import { createServer } from './server.js';
 
 async function main(): Promise<void> {
-    const apiKey = process.env.AUTOMIQ_API_KEY?.trim();
-    if (!apiKey) {
+    const startup = startupFromEnv(process.env);
+    if (!startup.ok) {
         // One line, no stack trace. stdout belongs to the protocol, so this goes to stderr.
-        process.stderr.write('automiq-mcp: AUTOMIQ_API_KEY is not set. Create a key in the AutomiQ portal and set it in the environment.\n');
+        process.stderr.write(`${startup.message}\n`);
         process.exit(1);
     }
-    const server = createServer(new AutomiQClient({ apiKey }));
+    const server = createServer(new AutomiQClient({ apiKey: startup.apiKey, baseUrl: startup.baseUrl }));
     await server.connect(new StdioServerTransport());
 }
 

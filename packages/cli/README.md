@@ -6,7 +6,7 @@ Command line for the [AutomiQ](https://www.automiq.fi/whatsapp) WhatsApp gateway
 export AUTOMIQ_API_KEY=amq_live_...
 npx @automiq/cli account
 npx @automiq/cli deliveries --status failed --limit 10
-npx @automiq/cli send-template --to 358401234567 --template order_update --language fi
+npx @automiq/cli send-template --to 15555550100 --template order_update --language fi
 ```
 
 `--number <phone_number_id>` is optional when the account has exactly one number: that number is used, and send commands print it as `sent_from`. With no number or several numbers the command fails with a JSON error (`no_number`, `multiple_numbers`) and exit code 1. A given `--number` skips the lookup.
