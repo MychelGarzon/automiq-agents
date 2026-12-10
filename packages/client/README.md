@@ -17,7 +17,7 @@ const failed = await client.listDeliveries({ status: 'failed', limit: 10 });
 try {
     await client.sendTemplate({
         numberId: numbers[0].phone_number_id,
-        to: '358401234567', // international, digits only, no plus
+        to: '15555550100', // international, digits only, no plus
         template: 'order_update',
         language: 'fi',
     });

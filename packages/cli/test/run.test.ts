@@ -174,3 +174,84 @@ describe('--number', () => {
         expect(JSON.parse(h2.out.join('')).sent_from).toEqual({ phone_number_id: '200000000000002' });
     });
 });
+
+describe('scope_send_only', () => {
+    it('prints the fixed message and no suggestion of another key', async () => {
+        const h = harness(() =>
+            json({ error: { message: `This API key can read and send messages only. Use a full access key instead. ${KEY}`, code: 403, error_code: 'scope_send_only' } }, 403),
+        );
+        expect(await h.exec(['account'])).toBe(1);
+        const text = h.err.join('');
+        expect(JSON.parse(text).error).toMatchObject({
+            code: 'scope_send_only',
+            status: 403,
+            message: 'This key is not allowed to make this call. Stop and tell the user.',
+        });
+        expect(text).not.toMatch(/another|full access|instead/i);
+        expect(text).not.toContain(KEY);
+    });
+});
+
+describe('AUTOMIQ_BASE_URL', () => {
+    function withEnv(extra: Record<string, string>) {
+        const out: string[] = [];
+        const err: string[] = [];
+        const seen: (string | undefined)[] = [];
+        const fetchMock = vi.fn(async () => json({ data: [] }));
+        const exec = (args: string[]) =>
+            run(args, {
+                env: { AUTOMIQ_API_KEY: KEY, ...extra },
+                io: { stdout: (t) => out.push(t), stderr: (t) => err.push(t) },
+                makeClient: (apiKey, baseUrl) => {
+                    seen.push(baseUrl);
+                    return new AutomiQClient({ apiKey, baseUrl: 'https://gw.test/api/gateway', fetch: fetchMock as unknown as typeof fetch });
+                },
+            });
+        return { exec, out, err, seen, fetchMock };
+    }
+
+    it.each(['https://www.automiq.fi/api/gateway', 'https://www.automiq.com.co/api/gateway', 'http://localhost:3000/api', 'http://127.0.0.1:8080', 'http://[::1]:8080'])(
+        'passes %s to the client',
+        async (url) => {
+            const h = withEnv({ AUTOMIQ_BASE_URL: url });
+            expect(await h.exec(['numbers'])).toBe(0);
+            expect(h.seen).toEqual([url]);
+        },
+    );
+
+    it('passes nothing when it is not set', async () => {
+        const h = withEnv({});
+        expect(await h.exec(['numbers'])).toBe(0);
+        expect(h.seen).toEqual([undefined]);
+    });
+
+    it.each(['https://www.automiq.fi.evil.example/api', 'https://automiq.fi@evil.example/api', 'http://gw.test/api', 'https://gw.test/api'])(
+        'refuses %s with exit code 2, builds no client and never shows the key',
+        async (url) => {
+            const h = withEnv({ AUTOMIQ_BASE_URL: url });
+            expect(await h.exec(['send-text', '--to', '15555550100', '--body', 'hi'])).toBe(2);
+            expect(h.seen).toEqual([]);
+            expect(h.fetchMock).not.toHaveBeenCalled();
+            const all = `${h.out.join('')}${h.err.join('')}`;
+            expect(JSON.parse(h.err.join('')).error).toMatchObject({ code: 'untrusted_base_url' });
+            expect(all).toContain('not an AutomiQ address');
+            expect(all).not.toContain(KEY);
+            expect(all).not.toContain('AUTOMIQ_ALLOW_CUSTOM_BASE_URL');
+        },
+    );
+
+    it('does not print the query or credentials of the refused address', async () => {
+        const h = withEnv({ AUTOMIQ_BASE_URL: `https://user:${KEY}@evil.example/p?token=${KEY}` });
+        expect(await h.exec(['numbers'])).toBe(2);
+        const text = h.err.join('');
+        expect(text).toContain('evil.example');
+        expect(text).not.toMatch(/token|user|\/p/);
+        expect(text).not.toContain(KEY);
+    });
+
+    it('lets a custom address through with AUTOMIQ_ALLOW_CUSTOM_BASE_URL=1', async () => {
+        const h = withEnv({ AUTOMIQ_BASE_URL: 'https://gw.test/api', AUTOMIQ_ALLOW_CUSTOM_BASE_URL: '1' });
+        expect(await h.exec(['numbers'])).toBe(0);
+        expect(h.seen).toEqual(['https://gw.test/api']);
+    });
+});

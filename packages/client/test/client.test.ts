@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AutomiQClient, AutomiQError, deriveParameters, redactKey } from '../src/index.js';
+import { AutomiQClient, AutomiQError, baseUrlFromEnv, deriveParameters, redactKey } from '../src/index.js';
 
 const KEY = 'amq_live_TestKey1234567890abcdefghijklmnopqrstuv';
 
@@ -490,5 +490,73 @@ describe('response size cap', () => {
             message: expect.stringContaining('Do not send it again'),
         });
         expect(sender.fetchMock).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('scope_send_only message', () => {
+    it('is fixed and never suggests another key', async () => {
+        const { client } = make(() =>
+            json({ error: { message: `This API key can read and send messages only. Use a full access key instead. ${KEY}`, code: 403, error_code: 'scope_send_only' } }, 403),
+        );
+        const error = (await client.getAccount().catch((e) => e)) as AutomiQError;
+        expect(error).toMatchObject({ status: 403, code: 'scope_send_only' });
+        expect(error.message).toBe('This key is not allowed to make this call. Stop and tell the user.');
+        expect(error.message).not.toMatch(/another|full access|instead/i);
+    });
+});
+
+describe('baseUrlFromEnv', () => {
+    const from = (value: string | undefined, allow?: string) => baseUrlFromEnv({ AUTOMIQ_BASE_URL: value, AUTOMIQ_ALLOW_CUSTOM_BASE_URL: allow });
+
+    it('returns undefined when the variable is not set', () => {
+        expect(from(undefined)).toBeUndefined();
+    });
+
+    it.each([
+        'https://www.automiq.fi/api/gateway',
+        'https://www.automiq.com.co/api/gateway',
+        'http://localhost:3000/api',
+        'https://localhost',
+        'http://127.0.0.1:8080',
+        'http://[::1]:8080/x',
+    ])('lets %s through', (url) => {
+        expect(from(url)).toBe(url);
+    });
+
+    it.each([
+        'https://www.automiq.fi.evil.example/api',
+        'https://automiq.fi@evil.example/api',
+        'https://www.automiq.fi@evil.example/',
+        'https://evil.example/www.automiq.fi',
+        'https://automiq.fi/api',
+        'http://www.automiq.fi/api',
+        'http://gw.test/api',
+        'https://localhost.evil.example',
+        'not a url',
+        '',
+    ])('refuses %s', (url) => {
+        expect(() => from(url)).toThrow(expect.objectContaining({ code: 'untrusted_base_url', status: 0 }));
+    });
+
+    it('names only the host, never credentials, path or query', () => {
+        try {
+            from(`https://user:${KEY}@evil.example/secret/path?token=${KEY}`);
+            throw new Error('should have thrown');
+        } catch (error) {
+            const message = (error as AutomiQError).message;
+            expect(message).toContain('evil.example');
+            expect(message).not.toContain(KEY);
+            expect(message).not.toMatch(/secret|token|user/);
+        }
+    });
+
+    it('lets any address through only with the opt-in set to 1', () => {
+        expect(from('https://gw.test/api', '1')).toBe('https://gw.test/api');
+        expect(() => from('https://gw.test/api', 'true')).toThrow(AutomiQError);
+        expect(() => from('https://gw.test/api', '0')).toThrow(AutomiQError);
+    });
+
+    it('does not change the constructor option', () => {
+        expect(() => new AutomiQClient({ apiKey: KEY, baseUrl: 'https://gw.test/api' })).not.toThrow();
     });
 });

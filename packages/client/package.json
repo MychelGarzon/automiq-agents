@@ -1,6 +1,6 @@
 {
   "name": "@automiq/client",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Typed client for the AutomiQ WhatsApp gateway (official WhatsApp Cloud API).",
   "license": "MIT",
   "type": "module",

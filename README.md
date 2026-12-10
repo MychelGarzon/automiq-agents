@@ -30,7 +30,7 @@ export AUTOMIQ_API_KEY=amq_live_...
 **Claude Code, local server**
 
 ```bash
-claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.9
+claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.10
 ```
 
 **Claude Code, hosted server**
@@ -45,7 +45,7 @@ claude mcp add --transport http --scope user automiq https://www.automiq.fi/mcp 
 codex mcp add automiq --url https://www.automiq.fi/mcp --bearer-token-env-var AUTOMIQ_API_KEY
 ```
 
-**Any MCP client, local server:** run `npx -y @automiq/mcp@0.1.9` with `AUTOMIQ_API_KEY` in its environment.
+**Any MCP client, local server:** run `npx -y @automiq/mcp@0.1.10` with `AUTOMIQ_API_KEY` in its environment.
 
 The hosted endpoint is `https://www.automiq.fi/mcp`. Keep the `www`: `automiq.fi` redirects, and the redirect drops the `Authorization` header.
 
@@ -86,7 +86,7 @@ The gateway keeps no message bodies, so there is no tool that reads customer mes
 
 - New agent keys are `read`. Sending is a separate, deliberate choice.
 - A `send` key sends templates only by default, with a daily cap.
-- Recipients must be in international format, digits only, no plus (`358401234567`). Anything else is refused before a call is made.
+- Recipients must be in international format, digits only, no plus (`15555550100`). Anything else is refused before a call is made.
 - A refused call (403) or a limit (429) tells the agent to stop and tell you. It does not retry or look for another way.
 - A send is never retried. After any send error, confirm whether the message arrived before sending it again. `list_deliveries` lists webhook deliveries and cannot confirm a specific message.
 - Errors never contain the raw response or the key. Keys that appear in text are redacted.
