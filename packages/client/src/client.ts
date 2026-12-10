@@ -34,7 +34,15 @@ const SEND_TIMEOUT_MESSAGE = `The gateway did not answer in time. The message ma
 const SEND_NETWORK_MESSAGE = `Could not reach the gateway. The message may or may not have been sent. ${SEND_UNCERTAIN}`;
 
 /** Codes taken from the gateway's error.error_code, which the status and message alone do not tell apart. */
-const GATEWAY_CODES = new Set(['scope_send_only', 'key_daily_cap_unavailable']);
+const GATEWAY_CODES = new Set(['scope_send_only', 'scope_template_params', 'scope_recipient_not_allowed', 'key_daily_cap_unavailable']);
+
+/** Codes whose message is fixed here. The gateway's own text is never shown for them. */
+const GATEWAY_MESSAGES = new Map([
+    [
+        'scope_recipient_not_allowed',
+        'This key may only send to its allowed numbers, and this number is not one of them. The key owner can create a new key that includes it.',
+    ],
+]);
 
 export interface ClientOptions {
     apiKey: string;
@@ -348,6 +356,7 @@ function toError(response: Response, text: string): AutomiQError {
         // not JSON: fall back to the status text below
     }
     message = redactKey(message || response.statusText || 'The gateway refused the call.').slice(0, 500);
+    message = GATEWAY_MESSAGES.get(gatewayCode) ?? message;
 
     const retryAfter = Number(response.headers.get('retry-after'));
     const retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined;

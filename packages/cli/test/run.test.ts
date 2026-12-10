@@ -34,6 +34,22 @@ describe('exit codes', () => {
         expect(JSON.parse(h.err.join('')).error).toMatchObject({ code: 'client_suspended', status: 403 });
     });
 
+    it('prints the fixed message on scope_recipient_not_allowed, with no number and no key', async () => {
+        const h = harness(() =>
+            json({ error: { message: `Cannot send to 358401234567. ${KEY}`, code: 403, error_code: 'scope_recipient_not_allowed' } }, 403),
+        );
+        expect(await h.exec(['send-text', '--number', '200000000000001', '--to', '358401234567', '--body', 'hi'])).toBe(1);
+        const text = h.err.join('');
+        expect(JSON.parse(text).error).toMatchObject({
+            code: 'scope_recipient_not_allowed',
+            status: 403,
+            message:
+                'This key may only send to its allowed numbers, and this number is not one of them. The key owner can create a new key that includes it.',
+        });
+        expect(text).not.toMatch(/\d{6,}/);
+        expect(text).not.toContain(KEY);
+    });
+
     it('returns 2 for usage errors', async () => {
         const h = harness();
         expect(await h.exec(['bogus'])).toBe(2);

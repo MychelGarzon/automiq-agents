@@ -30,7 +30,7 @@ export AUTOMIQ_API_KEY=amq_live_...
 **Claude Code, local server**
 
 ```bash
-claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.8
+claude mcp add automiq -e AUTOMIQ_API_KEY="$AUTOMIQ_API_KEY" -- npx -y @automiq/mcp@0.1.9
 ```
 
 **Claude Code, hosted server**
@@ -45,7 +45,7 @@ claude mcp add --transport http --scope user automiq https://www.automiq.fi/mcp 
 codex mcp add automiq --url https://www.automiq.fi/mcp --bearer-token-env-var AUTOMIQ_API_KEY
 ```
 
-**Any MCP client, local server:** run `npx -y @automiq/mcp@0.1.8` with `AUTOMIQ_API_KEY` in its environment.
+**Any MCP client, local server:** run `npx -y @automiq/mcp@0.1.9` with `AUTOMIQ_API_KEY` in its environment.
 
 The hosted endpoint is `https://www.automiq.fi/mcp`. Keep the `www`: `automiq.fi` redirects, and the redirect drops the `Authorization` header.
 
@@ -101,7 +101,9 @@ The gateway keeps no message bodies, so there is no tool that reads customer mes
 | `invalid_key` (401) | The key is wrong or revoked. Create a new one in the portal. |
 | `scope_read_only` (403) | The key cannot send. Create a `send` key if you want that. |
 | `scope_template_only` (403) | The key may only send templates. Use `send_template`. |
+| `scope_template_params` (403) | The key cannot send this template with these parameters, for example a media link or a parameter type the key does not allow. Change the parameters or use a key that allows them. |
 | `scope_send_only` (403) | The key is not allowed to make this call. |
+| `scope_recipient_not_allowed` (403) | The key may only send to its allowed numbers, and this number is not one of them. The key owner can create a new key that includes it. |
 | `key_daily_cap_unavailable` (503) | The daily cap could not be checked, so nothing was sent. Try again later. |
 | `key_daily_cap` (429) | The key reached its daily send cap. Try again after the time given. |
 | `rate_limited` (429) | Too many calls. Wait for the time given. |

@@ -217,6 +217,8 @@ describe('send failures with no answer', () => {
 describe('gateway error_code', () => {
     it.each([
         [403, 'scope_send_only', 'This API key can read and send messages only.'],
+        [403, 'scope_template_params', 'This API key cannot send this template: a media link.'],
+        [403, 'scope_recipient_not_allowed', 'This API key cannot send to this recipient.'],
         [503, 'key_daily_cap_unavailable', "Today's count could not be checked."],
     ])('maps %i %s without showing the key', async (status, code, message) => {
         const { client, fetchMock } = make(() => json({ error: { message: `${message} ${KEY}`, code: status, error_code: code } }, status));
@@ -224,6 +226,34 @@ describe('gateway error_code', () => {
         expect(error).toMatchObject({ status, code });
         expect(`${error.message} ${JSON.stringify(error)}`).not.toContain(KEY);
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('scope refusals', () => {
+    const FIXED =
+        'This key may only send to its allowed numbers, and this number is not one of them. The key owner can create a new key that includes it.';
+
+    it('uses a fixed message for scope_recipient_not_allowed and never shows a number from the gateway body', async () => {
+        const { client } = make(() =>
+            json({ error: { message: `Cannot send to 358401234567. Allowed: 358409876543. ${KEY}`, code: 403, error_code: 'scope_recipient_not_allowed' } }, 403),
+        );
+        const error = (await client.sendText({ numberId: '200000000000001', to: '358401234567', body: 'hi' }).catch((e) => e)) as AutomiQError;
+        expect(error).toMatchObject({ status: 403, code: 'scope_recipient_not_allowed', message: FIXED });
+        expect(error.code.startsWith('scope_')).toBe(true);
+        expect(error.message).not.toMatch(/\d{4,}/);
+        expect(`${error.message} ${JSON.stringify(error)}`).not.toContain(KEY);
+    });
+
+    it('keeps scope_template_params apart from scope_template_only', async () => {
+        const { client } = make(() =>
+            json({ error: { message: 'This API key cannot send this template: a media link.', code: 403, error_code: 'scope_template_params' } }, 403),
+        );
+        await expect(client.webhookTest()).rejects.toMatchObject({ status: 403, code: 'scope_template_params' });
+    });
+
+    it('still maps a 403 about templates with no known code to scope_template_only', async () => {
+        const { client } = make(() => json({ error: { message: 'This API key can send template messages only.', code: 403 } }, 403));
+        await expect(client.webhookTest()).rejects.toMatchObject({ status: 403, code: 'scope_template_only' });
     });
 });
 
