@@ -255,6 +255,25 @@ describe('calls', () => {
     });
 
     it.each([
+        ['send_text', { number_id: NUMBER, to: '358401234567', body: 'hi' }],
+        ['send_template', { number_id: NUMBER, to: '358401234567', template: 't', language: 'en' }],
+    ])('gives the fixed message on scope_recipient_not_allowed from %s, with no number and no key', async (name, args) => {
+        const { client, fetchMock } = await connect(() =>
+            json({ error: { message: `Cannot send to 358401234567. Allowed: 358409876543. ${KEY}`, code: 403, error_code: 'scope_recipient_not_allowed' } }, 403),
+        );
+        const result = await client.callTool({ name, arguments: args });
+        expect(result.isError).toBe(true);
+        const text = textOf(result);
+        expect(text).toBe(
+            'Error scope_recipient_not_allowed (HTTP 403): This key may only send to its allowed numbers, and this number is not one of them. The key owner can create a new key that includes it. ' +
+                'Stop and tell the user. Do not retry, do not look for another way to send, and do not try other keys or numbers.',
+        );
+        expect(text).not.toMatch(/\d{6,}/);
+        expect(text).not.toContain(KEY);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
         ['without', {}],
         ['with', { 'Retry-After': '30' }],
     ])('does not invite a retry on key_daily_cap_unavailable %s a retry header', async (_label, headers) => {
